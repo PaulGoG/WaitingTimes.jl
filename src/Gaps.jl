@@ -216,7 +216,8 @@ Number of positions of the sampling grid from the first to the last
 observation, ``N = (t_N - t_1)/\\Delta + 1`` with ``\\Delta`` the
 [`sampling_step`](@ref); on a unit-cadence axis ``N = t_N - t_1 + 1``, the
 elapsed length of the record. A record of more than `typemax(Int64)` positions
-raises an `OverflowError`.
+is refused: an `OverflowError`, or an `InexactError` from a time type wider than
+`Int64`.
 """
 function record_length(s::QuantizedSeries)
     Base.checked_add(Int((last(s.times) - first(s.times)) ÷ sampling_step(s)), 1)

@@ -377,6 +377,14 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             @test WT.support(cut) == [1] && WT.counts(cut) == [1]
             @test cut == empirical_distribution(τ, threshold(3, s), s; mode, horizon = H)
         end
+        # classes or waiting times that do not belong to the series
+        @test_throws DimensionMismatch empirical_distribution(
+            τ[1:4], threshold(3, s), s, class[1:4]; mode = :exact, horizon = 3)
+        no_gap = QuantizedSeries([1.0, 5.0, 2.0], 0)
+        @test_throws ArgumentError empirical_distribution([5, 0, 0], threshold(3, no_gap),
+            no_gap, [WT.CLASS_GAP_CROSSING, WT.CLASS_RIGHT_CENSORED,
+                WT.CLASS_RIGHT_CENSORED];
+            mode = :exact, horizon = 1)
         # gaps that begin right after the first observation and end at the last:
         # times 1 | gap [2, 4) | 4 5 | gap [6, 7) | 7 ; A = 1 | 3 2 | 5
         ends = QuantizedSeries([1.0, missing, missing, 3.0, 2.0, missing, 5.0], 0)

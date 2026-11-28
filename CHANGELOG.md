@@ -52,6 +52,10 @@ them.
   window total flips a value at the grid) is not extended by a session of this
   version, which stops with an `ArgumentError`; generate it again in another
   directory.
+- The four-argument `empirical_distribution` refuses waiting times of another
+  length than the series (`DimensionMismatch`) and, under a horizon in `:exact`
+  mode, a class that marks an index gap-crossing with no gap after it
+  (`ArgumentError`).
 - `OnlineWaitingTimes` checks each threshold for waits beyond the time type
   once per sample instead of twice.
 - Documentation: the cost of the naive scan states `m_n − n` for a
@@ -62,7 +66,7 @@ them.
 ### Added
 
 - Tests: the horizon on the hand-computed gapped series at two horizons in
-  both modes; integer `select_range` bounds beyond 2^53; an empty value
+  both modes, and on classes that do not belong to the series; integer `select_range` bounds beyond 2^53; an empty value
   column, also of a tick file; a threshold beyond the `Int64` grid; 128-bit
   value types; the record length, the segment stop and a gap at the end of the
   time type; an unsigned window and a spike in `trailing_mean_fluctuations`.

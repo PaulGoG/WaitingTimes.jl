@@ -40,9 +40,9 @@ struct WaitingTimeDistribution{Tt <: Integer}
     n_candidates::Int
     "waits with no gap before the passage"
     n_exact::Int
-    "waits crossing at least one gap"
+    "waits crossing at least one gap and not known to exceed the horizon, when one is set"
     n_gap_crossing::Int
-    "indices without an observed passage (within the horizon, when one is set)"
+    "indices without an observed passage, and the waits known to exceed the horizon"
     n_right_censored::Int
     "longest wait counted as observed, in `time_unit`; `nothing` without a horizon"
     horizon::Union{Nothing, Int64}
@@ -91,6 +91,8 @@ function empirical_distribution(
         throw(ArgumentError("horizon must be at least 1, got $horizon"))
     length(class) == length(τ) ||
         throw(DimensionMismatch("$(length(class)) classes for $(length(τ)) waiting times"))
+    length(τ) == length(s) ||
+        throw(DimensionMismatch("$(length(τ)) waiting times for $(length(s)) observations"))
     class = horizon === nothing ? class : censor_beyond(class, τ, s, horizon, mode)
     acc = class_totals(class)
     keep = mode === :elapsed ? (CLASS_EXACT, CLASS_GAP_CROSSING) : (CLASS_EXACT,)
@@ -116,7 +118,7 @@ function censor_beyond(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
     censored = Vector{UInt8}(class)
     times = s.times
     starts = first.(s.gaps)
-    @inbounds for n in 1:(length(τ) - 1)
+    for n in 1:(length(τ) - 1)
         τ[n] > horizon || continue
         if mode === :exact && class[n] == CLASS_GAP_CROSSING
             # the passage may lie in the gap: the wait exceeds the horizon only when
@@ -124,6 +126,9 @@ function censor_beyond(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
             # `classify`)
             t_n = times[n]
             g = searchsortedfirst(starts, t_n + one(Tt))
+            g <= length(starts) || throw(ArgumentError(
+                "class marks index $n as gap-crossing, but no gap follows it",
+            ))
             last_observation_before(times, starts[g]) - t_n >= horizon || continue
         end
         censored[n] = CLASS_RIGHT_CENSORED
