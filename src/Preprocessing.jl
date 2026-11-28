@@ -447,11 +447,15 @@ shifts nothing.
 `on_nonpositive` decides what happens at a non-positive trailing mean under
 `:mean`: `:error` aborts naming the observation, `:missing` records the
 observation as missing (a recorded gap) and continues, for live pipelines.
+The window totals are taken from compensated partial sums restarted every
+`window` values, as in [`detrend_moving_average`](@ref
+WaitingTimes.Preprocessing.detrend_moving_average), so the rounding error of a trailing mean comes from its neighbourhood alone.
 """
 function trailing_mean_fluctuations(rs::RawSeries; window::Integer,
         denominator::Symbol = :mean, offset::Union{Symbol, Real} = :none,
         on_nonpositive::Symbol = :error)
     window >= 1 || throw(ArgumentError("window must be at least 1, got $window"))
+    window = Int(window)   # an unsigned window would wrap the index arithmetic below
     denominator in (:mean, :scale, :none) ||
         throw(ArgumentError("denominator must be :mean, :scale or :none, got :$denominator"))
     on_nonpositive in (:error, :missing) ||
@@ -468,12 +472,12 @@ function trailing_mean_fluctuations(rs::RawSeries; window::Integer,
     x = x .+ shift
     y = Vector{Union{Missing, Float64}}(undef, length(x))
     y[1] = 0.0
-    running = x[1]
+    sums = BlockSums(x, window)
     n_nonpositive = 0
     for k in 2:length(x)
         first_in = max(1, k - window)
         count_in = k - first_in
-        baseline = running / count_in
+        baseline = window_total(sums, first_in, k - 1) / count_in
         deviation = x[k] - baseline
         if denominator === :mean
             if baseline > 0
@@ -490,8 +494,6 @@ function trailing_mean_fluctuations(rs::RawSeries; window::Integer,
         else
             y[k] = deviation
         end
-        running += x[k]
-        k - window >= 1 && (running -= x[k - window])
     end
     scale = NaN
     if denominator === :scale
@@ -579,6 +581,51 @@ function differences(rs::RawSeries)
 end
 
 """
+    BlockSums(x, window)
+
+Compensated (Neumaier) partial sums of `x` restarted every `window` values, with
+their accumulated rounding error. A run of at most `window` consecutive values
+spans at most two blocks, so its total (`window_total`) carries the rounding
+error of those blocks alone: a spike or a high level elsewhere in the series does not reach it.
+"""
+struct BlockSums
+    prefix::Vector{Float64}
+    lost::Vector{Float64}
+    window::Int
+end
+
+function BlockSums(x::AbstractVector{Float64}, window::Int)
+    n = length(x)
+    prefix = Vector{Float64}(undef, n)
+    lost = Vector{Float64}(undef, n)
+    sum_k = err_k = 0.0
+    for k in 1:n
+        if (k - 1) % window == 0
+            sum_k = err_k = 0.0
+        end
+        t = sum_k + x[k]
+        err_k += abs(sum_k) >= abs(x[k]) ? (sum_k - t) + x[k] : (x[k] - t) + sum_k
+        sum_k = t
+        prefix[k] = sum_k
+        lost[k] = err_k
+    end
+    return BlockSums(prefix, lost, window)
+end
+
+"total of `x[lo:hi]`, a run of at most `sums.window` values"
+function window_total(sums::BlockSums, lo::Int, hi::Int)
+    w = sums.window
+    # total of x[a:b], a and b in one block
+    function block_total(a, b)
+        (a - 1) % w == 0 && return sums.prefix[b] + sums.lost[b]
+        return (sums.prefix[b] - sums.prefix[a - 1]) + (sums.lost[b] - sums.lost[a - 1])
+    end
+    block_end = ((lo - 1) ÷ w + 1) * w
+    return hi <= block_end ? block_total(lo, hi) :
+           block_total(lo, block_end) + block_total(block_end + 1, hi)
+end
+
+"""
 $(TYPEDSIGNATURES)
 
 Detrend by subtracting the centred moving average of the observed values over
@@ -596,33 +643,12 @@ function detrend_moving_average(rs::RawSeries; window::Integer)
     idx, x = observed(rs)
     half = window ÷ 2
     n = length(x)
-    # partial sums within each block of `window` values, with their rounding error
-    prefix = Vector{Float64}(undef, n)
-    lost = Vector{Float64}(undef, n)
-    sum_k = err_k = 0.0
-    for k in 1:n
-        if (k - 1) % window == 0
-            sum_k = err_k = 0.0
-        end
-        t = sum_k + x[k]
-        err_k += abs(sum_k) >= abs(x[k]) ? (sum_k - t) + x[k] : (x[k] - t) + sum_k
-        sum_k = t
-        prefix[k] = sum_k
-        lost[k] = err_k
-    end
-    # total of x[a:b], a and b in one block
-    function block_total(a, b)
-        (a - 1) % window == 0 && return prefix[b] + lost[b]
-        return (prefix[b] - prefix[a - 1]) + (lost[b] - lost[a - 1])
-    end
+    sums = BlockSums(x, window)
     values = Vector{Union{Missing, Float64}}(missing, length(rs))
     for k in 1:n
         lo = max(1, k - half)
         hi = min(n, k + half)
-        block_end = ((lo - 1) ÷ window + 1) * window
-        total = hi <= block_end ? block_total(lo, hi) :
-                block_total(lo, block_end) + block_total(block_end + 1, hi)
-        values[idx[k]] = x[k] - total / (hi - lo + 1)
+        values[idx[k]] = x[k] - window_total(sums, lo, hi) / (hi - lo + 1)
     end
     return with_values(rs, values, :detrend_moving_average, Dict("window" => Int(window)),
         Dict("n_rows" => length(values)))
@@ -858,7 +884,10 @@ Declared gap intervals `[start, stop)` from a TOML file, as named tuples
 `intervals = [[a, b], ...]`, whose kind and source are the top-level `kind`
 (default `"declared"`) and `source` (default the file's base name), and/or
 `[[gaps]]` tables with `start`, `stop` and optionally their own `kind` and
-`source`. Kinds are those of `GAP_KINDS` other than `"detected"`.
+`source`. Kinds are those of `GAP_KINDS` other than `"detected"`. The series
+identity hashes the bytes of the file, not its name: the default source of a
+renamed copy differs while the identifier does not, so a file meant to name
+its source sets `source`.
 """
 function read_gap_intervals(path::AbstractString)
     table = read_toml(path)

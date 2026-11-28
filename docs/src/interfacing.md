@@ -171,9 +171,9 @@ est = OnlineWaitingTimes([0.5, 5.0, 50.0], 2;
 resolve and is counted as censored on arrival; a value above the bound is an
 error under `bound_policy = :error` and a missing observation under `:skip`.
 `horizon` evicts indices pending longer than ``H`` and counts them as
-censored, so the distributions are censored at ``H``, carry `horizon = H`,
-and equal `empirical_distribution(τ, δ, s; horizon = H)` of the batch
-evaluation; the heap stays below twice the largest number of samples that
+censored at ``H``; the distributions carry `horizon = H` and equal
+`empirical_distribution(τ, δ, s; horizon = H)` of the batch evaluation (the
+indices still pending at the end are censored at their elapsed time); the heap stays below twice the largest number of samples that
 have fallen within one horizon, or 1024 entries, whichever is larger.
 `status(est)` reports the evicted and unreachable indices per threshold.
 

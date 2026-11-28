@@ -146,6 +146,12 @@ increase between calls, and `q` must not exceed a declared upper bound.
 Returns the number of indices resolved.
 """
 function update!(f, state::StreamingState{Tv, Tt}, t::Tt, q::Tv) where {Tv, Tt}
+    return feed!(f, state, t, q, true)
+end
+
+# `update!`; `checked = false` skips `check_waits`, for a caller that has run it on
+# this sample already
+function feed!(f, state::StreamingState{Tv, Tt}, t::Tt, q::Tv, checked::Bool) where {Tv, Tt}
     state.n_seen > 0 && t <= state.last_time &&
         throw(ArgumentError(
             "times must strictly increase; got $t after $(state.last_time)",
@@ -160,7 +166,7 @@ function update!(f, state::StreamingState{Tv, Tt}, t::Tt, q::Tv) where {Tv, Tt}
         throw(OverflowError(
             "value $q plus threshold $(format_threshold(state.delta)) overflows $Tv",
         ))
-    check_waits(state, t, q)
+    checked && check_waits(state, t, q)
     heap = state.pending
     resolved = 0
     while !isempty(heap) && first(heap)[1] <= q

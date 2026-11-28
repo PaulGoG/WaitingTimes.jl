@@ -3,6 +3,70 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
+## [0.7.1] - 2026-11-28
+
+Fixes found in a review of 0.6.2 and 0.7.0, and the small items left open by
+them.
+
+### Fixed
+
+- Under a `horizon` in `:exact` mode a gap-crossing wait longer than the
+  horizon is right-censored only when the observations before its gap already
+  span the horizon; otherwise its passage may lie in the gap within the
+  horizon, and it stays gap-crossing. It was counted as censored at the horizon
+  whatever its gap, so that `n_right_censored` was too large and
+  `n_gap_crossing` too small. `:elapsed` mode, where the time across a gap
+  counts as elapsed, and series without gaps, like the streams of
+  `OnlineWaitingTimes`, are unchanged. The documentation no longer states that
+  every right-censored index of such a distribution is censored at the horizon:
+  an index without an observed passage is censored at its lower bound from
+  `classify`, which can be shorter.
+- `select_range` compares its bounds as written when the configuration is
+  loaded: integer bounds beyond 2^53 (nanosecond epochs) that differ but share
+  one `Float64` passed the check with `from > to` and failed in `prepare`.
+- An empty `[input].value_column` is refused on load. On a tick file the reader
+  read the column `price` while the identity hashed `""`, so that one series
+  had two identifiers.
+- A threshold whose grid integer leaves `Int64` (`1e4` at 15 decimals) is
+  refused on load, or under `digits = "auto"` when the grid is built; it raised
+  an `InexactError`.
+- `check_threshold` accepts every threshold that fits a 128-bit value type: on
+  a negative `Int128` series the headroom wrapped around and every threshold
+  was refused, and `UInt128` values raised an `InexactError`.
+- `record_length` and `segment_table` raise an `OverflowError` on a record
+  whose number of grid positions, or whose stop after the last observation,
+  leaves `Int64`; both wrapped around to `typemin(Int64)`. `detect_gaps` takes
+  a spacing beyond the time type for a gap; it wrapped around and the gap was
+  missed.
+- `trailing_mean_fluctuations` takes an unsigned `window` as the same signed
+  one, and its window totals from compensated partial sums restarted every
+  `window` values, as `detrend_moving_average` does since 0.6.2: after a spike
+  the running sum carried its rounding error through the rest of the series
+  (1.2·10⁻⁵ after a value of 10¹² among values near 1). On integer data, like
+  the Trieste record of the shipped configuration, both sums are exact.
+
+### Changed
+
+- A collection written by 0.7.0 whose series changes under these fixes
+  (`trailing_mean_fluctuations` on non-integer data, where the rounding of a
+  window total flips a value at the grid) is not extended by a session of this
+  version, which stops with an `ArgumentError`; generate it again in another
+  directory.
+- `OnlineWaitingTimes` checks each threshold for waits beyond the time type
+  once per sample instead of twice.
+- Documentation: the cost of the naive scan states `m_n − n` for a
+  right-censored index; the late reference check covers the thresholds of its
+  own session; a declared-gap file enters the identity by its bytes, while the
+  default source label of its gaps, the file's base name, does not.
+
+### Added
+
+- Tests: the horizon on the hand-computed gapped series at two horizons in
+  both modes; integer `select_range` bounds beyond 2^53; an empty value
+  column, also of a tick file; a threshold beyond the `Int64` grid; 128-bit
+  value types; the record length, the segment stop and a gap at the end of the
+  time type; an unsigned window and a spike in `trailing_mean_fluctuations`.
+
 ## [0.7.0] - 2026-11-27
 
 The identifiers name the series they stand for: the reader options and the

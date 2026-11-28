@@ -166,8 +166,12 @@ const PREPROCESSING_OPS = Dict{String, PreprocessingOp}(
     "select_range" => PreprocessingOp(["from", "to"],
         Dict{String, Any}("from" => -Inf, "to" => Inf),
         function (step, where_)
-            from = haskey(step, "from") ? as_float(step["from"], where_, "from") : -Inf
-            to = haskey(step, "to") ? as_float(step["to"], where_, "to") : Inf
+            from = haskey(step, "from") ? step["from"] : -Inf
+            to = haskey(step, "to") ? step["to"] : Inf
+            haskey(step, "from") && as_float(from, where_, "from")
+            haskey(step, "to") && as_float(to, where_, "to")
+            # compared as written: integer bounds beyond 2^53 that differ can share
+            # one Float64
             from <= to ||
                 throw(ArgumentError("[$where_] from = $from exceeds to = $to"))
             return nothing
@@ -500,6 +504,10 @@ function parse_input(raw, config_dir)
     source_descriptor = isempty(source_raw) ? "" : resolve_path(source_raw, config_dir)
     isempty(source_descriptor) || validate_source_descriptor(source_descriptor)
     value_column = as_column(require(inp, "input", "value_column"), "input", "value_column")
+    value_column == "" && throw(ArgumentError(
+        "[input] value_column must name a column" *
+        (tick ? "; the value column of tick files is \"price\"" : ""),
+    ))
     time_column_raw = get(inp, "time_column", tick ? "time_ns" : "")
     time_column = time_column_raw == "" ? nothing :
                   as_column(time_column_raw, "input", "time_column")
@@ -634,6 +642,7 @@ function parse_thresholds(raw, digits, auto_max_digits)
         for v in grid_values
             on_grid(v, digits) ||
                 throw(ArgumentError("[thresholds] $v is not on the 10^-$digits grid"))
+            grid_integer(v, digits)
         end
     end
     return (; threshold_mode, threshold_min, threshold_max, threshold_step,
@@ -751,6 +760,15 @@ function threshold_decimals(settings::Settings)
     return maximum(decimals, values; init = 0)
 end
 
+"the grid integer of the threshold value `v` at `digits` decimals; one beyond `Int64` is refused"
+function grid_integer(v::Real, digits::Integer)
+    x = v * 10.0^digits
+    abs(x) < 0x1p63 || throw(ArgumentError(
+        "[thresholds] $v lies beyond the Int64 grid at $digits decimals",
+    ))
+    return round(Int64, x)
+end
+
 """
 $(TYPEDSIGNATURES)
 
@@ -763,24 +781,25 @@ function threshold_list(settings::Settings, s::QuantizedSeries)
     scale = 10.0^digits
     ds = Int64[]
     if settings.threshold_mode === :explicit
-        append!(ds, round(Int64, v * scale) for v in settings.threshold_values)
+        append!(ds, grid_integer(v, digits) for v in settings.threshold_values)
     elseif settings.threshold_mode === :linear
-        d_min = round(Int64, settings.threshold_min * scale)
-        d_max = round(Int64, settings.threshold_max * scale)
-        d_step = round(Int64, settings.threshold_step * scale)
+        d_min = grid_integer(settings.threshold_min, digits)
+        d_max = grid_integer(settings.threshold_max, digits)
+        d_step = grid_integer(settings.threshold_step, digits)
         d_step >= 1 ||
             throw(ArgumentError("[thresholds] step is below the grid resolution"))
         append!(ds, d_min:d_step:d_max)
     else
+        d_max = grid_integer(settings.threshold_max, digits)
         lo = log10(settings.threshold_min)
         hi = log10(settings.threshold_max)
         n = ceil(Int, (hi - lo) * settings.points_per_decade)
         for k in 0:n
             v = 10.0^(lo + k / settings.points_per_decade)
             v > settings.threshold_max && break
-            push!(ds, max(1, round(Int64, v * scale)))
+            push!(ds, max(1, round(Int64, v * scale)))   # v <= max, which fits
         end
-        push!(ds, round(Int64, settings.threshold_max * scale))
+        push!(ds, d_max)
     end
     unique!(sort!(ds))
     return [Threshold(d, digits) for d in ds]

@@ -137,7 +137,7 @@ function Base.push!(est::OnlineWaitingTimes{Tv, Tt}, t::Integer, x::Real) where 
     foreach(state -> check_waits(state, Tt(t), q), est.states)
     resolved = 0
     for (state, acc) in zip(est.states, est.accumulators)
-        resolved += update!(acc, state, Tt(t), q)
+        resolved += feed!((_, τ) -> push!(acc, τ), state, Tt(t), q, false)
     end
     est.n_seen += 1
     est.last_time = Tt(t)

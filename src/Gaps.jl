@@ -23,7 +23,9 @@ function detect_gaps(times::AbstractVector{Tt}, cadence::Integer) where {Tt <: I
     cadence >= 1 || throw(ArgumentError("cadence must be at least 1, got $cadence"))
     gaps = Tuple{Tt, Tt}[]
     for k in 2:length(times)
-        if times[k] - times[k - 1] > cadence
+        # a spacing beyond typemax(Tt) wraps around; it is wider than any cadence
+        spacing, wrapped = Base.Checked.sub_with_overflow(times[k], times[k - 1])
+        if wrapped || spacing > cadence
             push!(gaps, (times[k - 1] + one(Tt), times[k]))
         end
     end
@@ -213,10 +215,11 @@ $(TYPEDSIGNATURES)
 Number of positions of the sampling grid from the first to the last
 observation, ``N = (t_N - t_1)/\\Delta + 1`` with ``\\Delta`` the
 [`sampling_step`](@ref); on a unit-cadence axis ``N = t_N - t_1 + 1``, the
-elapsed length of the record.
+elapsed length of the record. A record of more than `typemax(Int64)` positions
+raises an `OverflowError`.
 """
 function record_length(s::QuantizedSeries)
-    Int((last(s.times) - first(s.times)) ÷ sampling_step(s)) + 1
+    Base.checked_add(Int((last(s.times) - first(s.times)) ÷ sampling_step(s)), 1)
 end
 
 """
@@ -291,10 +294,11 @@ $(TYPEDSIGNATURES)
 The segments of the series as named tuples `(start, stop, length, kind_before,
 kind_after)`: `[start, stop)` from the first observation of the run to one
 time unit after its last, the number of observations, and the kinds of the
-bounding gaps (empty at the ends of the record).
+bounding gaps (empty at the ends of the record). A run ending at
+`typemax(Int64)`, whose stop does not fit, raises an `OverflowError`.
 """
 function segment_table(s::QuantizedSeries)
-    return [(start = s.times[r.first], stop = s.times[r.last] + 1,
+    return [(start = s.times[r.first], stop = Base.checked_add(s.times[r.last], 1),
                 length = r.last - r.first + 1, kind_before = r.kind_before,
                 kind_after = r.kind_after) for r in segment_runs(s)]
 end

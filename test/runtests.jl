@@ -361,14 +361,21 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
         @test WT.support(d_elapsed) == [1, 4, 5] && WT.counts(d_elapsed) == [1, 1, 1]
         @test WT.support(d_exact) == [1] && WT.counts(d_exact) == [1]
         @test d_elapsed.n_gap_crossing == 2 && d_exact.n_gap_crossing == 2
-        # horizon 3: the gap-crossing waits 5 and 4 are censored, the exact wait 1 is
-        # kept, index 4 was censored already; the classes handed in stay as they were
+        # horizon 3: the exact wait 1 is kept and index 4 was censored already. In
+        # :elapsed mode the gap counts as elapsed time and the waits 5 and 4 are
+        # censored. In :exact mode their passages may lie in the gap [4, 7), within 3 of
+        # t = 2 and t = 3 (filling it with 10 gives the waits 2 and 1): the observations
+        # before the gap span 1 and 0 < 3, so both stay gap-crossing. At horizon 1 the
+        # wait of index 2 is known to exceed it (no passage at t = 3), that of index 3 is
+        # not. The classes handed in stay as they were.
         before = copy(class)
-        for mode in (:elapsed, :exact)
-            cut = empirical_distribution(τ, threshold(3, s), s, class; mode, horizon = 3)
+        for (mode, H, totals) in ((:elapsed, 3, (1, 0, 3)), (:exact, 3, (1, 2, 1)),
+            (:elapsed, 1, (1, 0, 3)), (:exact, 1, (1, 1, 2)))
+            cut = empirical_distribution(τ, threshold(3, s), s, class; mode, horizon = H)
             @test class == before
-            @test (cut.n_exact, cut.n_gap_crossing, cut.n_right_censored) == (1, 0, 3)
+            @test (cut.n_exact, cut.n_gap_crossing, cut.n_right_censored) == totals
             @test WT.support(cut) == [1] && WT.counts(cut) == [1]
+            @test cut == empirical_distribution(τ, threshold(3, s), s; mode, horizon = H)
         end
         # gaps that begin right after the first observation and end at the last:
         # times 1 | gap [2, 4) | 4 5 | gap [6, 7) | 7 ; A = 1 | 3 2 | 5
@@ -482,6 +489,13 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             @test waiting_times(negative, Threshold(typemax(Int32), 0), alg) == [0, 0]
             @test_throws OverflowError waiting_times(
                 negative, Threshold(Int64(typemax(Int32)) + 1, 0), alg)
+        end
+        # 128-bit values: below a negative maximum the headroom exceeds the type
+        for alg in (NaiveSearch(), GuardedSearch())
+            @test waiting_times(QuantizedSeries(Int128[-10, -5, -3], Int64[1, 2, 3], 0),
+                Threshold(2, 0), alg) == [1, 1, 0]
+            @test waiting_times(QuantizedSeries(UInt128[1, 5, 3], Int64[1, 2, 3], 0),
+                Threshold(1, 0), alg) == [1, 0, 0]
         end
         s = QuantizedSeries([3.0, 3.0], 0)
         @test WT.first_at_least(WT.workspace(SegmentTreeSearch(), s), 3, Int32(0)) == 0

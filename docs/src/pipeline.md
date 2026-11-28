@@ -90,7 +90,8 @@ largest pending threshold whose reference work is within
 `[limits].max_reference_work`, before any partition is written, and on further
 thresholds after the last one. A disagreement there removes every threshold of
 the session from the index before the error is raised, so the next run
-computes them again.
+computes them again. Thresholds indexed by earlier sessions stay: each session
+checks the thresholds it computes.
 
 ## Validate
 

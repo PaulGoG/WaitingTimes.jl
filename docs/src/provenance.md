@@ -20,7 +20,11 @@ are hashed as written, so `k = 3` and `k = 3.0`, or a reader option that a
 format does not use (`header` of an Arrow file), give one series two
 identifiers. The converse holds within one version of the preprocessing code,
 up to the eight hexadecimal digits of the hash: configurations that give
-different series do not share an identifier. Kernel, backend, machine and commit are recorded in the session
+different series do not share an identifier. A declared-gap file enters by
+its SHA-256, not its name; the source label of the gaps it declares defaults
+to that name, so a renamed copy gives the same identifier, and `gaps.csv`
+keeps the labels of the session that created the collection (set `source` in
+the file to make the label part of the identity). Kernel, backend, machine and commit are recorded in the session
 and not hashed, since every kernel must give the same result; the thresholds
 are left out too, so that a collection can be extended later. The version of
 the preprocessing code is not hashed: a session that extends a collection

@@ -146,8 +146,13 @@ end
             "op = \"exclude_intervals\"\nintervals = [[2, 4], [1, 2]]\n"))).steps) == 1
         # a range that keeps nothing, a dataset without its descriptor, a section that is
         # not a table, a tick file without its time column
-        @test occursin("from = 10.0 exceeds to = 5.0",
+        @test occursin("from = 10 exceeds to = 5",
             message(config(step("op = \"select_range\"\nfrom = 10\nto = 5\n"))))
+        # integer bounds are compared as written: beyond 2^53 these two share a Float64
+        @test occursin("exceeds to",
+            message(config(step("op = \"select_range\"\n" *
+                                "from = 1700000000000000100\n" *
+                                "to = 1700000000000000050\n"))))
         @test length(load_settings(config(step(
             "op = \"select_range\"\nfrom = 2\nto = 2\n"))).steps) == 1
         @test occursin("dataset descriptor not found",
@@ -158,6 +163,22 @@ end
         @test occursin("format = \"tick\"",
             message(config("";
                 input = "format = \"tick\"\ntime_column = \"\"\ntime_unit = \"sample\"\n")))
+        # an empty value column, which the tick reader would replace by "price" while
+        # the identity hashed ""
+        rewritten = joinpath(dir, "rewritten.toml")
+        function rewrite(path, pairs...)
+            write(rewritten, replace(read(path, String), pairs...))
+            return rewritten
+        end
+        empty_column = "value_column = \"value\"" => "value_column = \"\""
+        @test occursin("value_column must name a column",
+            message(rewrite(config(""), empty_column)))
+        @test occursin("\"price\"",
+            message(rewrite(config(""; input = "format = \"tick\"\n"), empty_column)))
+        # a threshold whose grid integer leaves Int64 (10^17 at two decimals)
+        @test occursin("beyond the Int64 grid",
+            message(rewrite(config(""),
+                "mode = \"linear\"\nmin = 0.05\nmax = 0.25\nstep = 0.05" => "mode = \"explicit\"\nvalues = [1e17]")))
     end
 end
 

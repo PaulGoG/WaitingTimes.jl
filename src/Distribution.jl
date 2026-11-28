@@ -8,9 +8,16 @@ sorted support, counts, probability mass and cumulative distribution, together
 with the accounting of every candidate index. In `:elapsed` mode (the
 convention of the original analysis) every observed passage contributes; in
 `:exact` mode only passages without an intervening gap do. Under a `horizon`
-``H`` waits longer than ``H`` are counted as right-censored, so the support
-ends at ``H`` and `n_right_censored` carries the mass beyond it; estimators on
-such a distribution must treat it as censored at ``H``.
+``H`` the waits known to exceed ``H`` are counted as right-censored, so the
+support ends at ``H``: in `:elapsed` mode every wait longer than ``H``, the time
+across a gap counting as elapsed; in `:exact` mode an exact wait longer than
+``H``, and a gap-crossing one only when the last observation before its gap
+lies at least ``H`` after the index (otherwise the passage may lie in the gap
+within ``H``, and the wait stays gap-crossing). `n_right_censored` also counts
+the indices without an observed passage, whose waits are censored at the lower
+bounds of [`classify`](@ref), shorter than ``H`` near the end of the record or
+before a gap; an estimator treats the former as censored at ``H`` and the
+latter at those bounds.
 
 $(TYPEDFIELDS)
 """
@@ -53,8 +60,9 @@ $(TYPEDSIGNATURES)
 Empirical distribution of the waiting times `τ` (as returned by
 [`waiting_times`](@ref)) of `s` at `δ`. `mode = :elapsed` counts every observed
 passage; `mode = :exact` keeps only passages without an intervening gap. With
-`horizon = H` (in the time unit of `s`) waits longer than `H` are counted as
-right-censored, which reproduces the snapshot of an [`OnlineWaitingTimes`](@ref)
+`horizon = H` (in the time unit of `s`) the waits known to exceed `H` are
+counted as right-censored, as [`WaitingTimeDistribution`](@ref) states for each
+mode, which reproduces the snapshot of an [`OnlineWaitingTimes`](@ref)
 estimator with the same horizon on a series without gaps (a stream counts
 every resolved wait as exact).
 """
@@ -83,7 +91,7 @@ function empirical_distribution(
         throw(ArgumentError("horizon must be at least 1, got $horizon"))
     length(class) == length(τ) ||
         throw(DimensionMismatch("$(length(class)) classes for $(length(τ)) waiting times"))
-    class = horizon === nothing ? class : censor_beyond(class, τ, horizon)
+    class = horizon === nothing ? class : censor_beyond(class, τ, s, horizon, mode)
     acc = class_totals(class)
     keep = mode === :elapsed ? (CLASS_EXACT, CLASS_GAP_CROSSING) : (CLASS_EXACT,)
     N = length(τ)
@@ -102,11 +110,23 @@ function empirical_distribution(
         acc.n_right_censored, horizon === nothing ? nothing : Int64(horizon))
 end
 
-"copy of `class` with the waits longer than `horizon` marked right-censored"
-function censor_beyond(class::AbstractVector{UInt8}, τ::AbstractVector, horizon::Integer)
+"copy of `class` with the waits known to exceed `horizon` marked right-censored"
+function censor_beyond(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
+        s::QuantizedSeries{Tv, Tt}, horizon::Integer, mode::Symbol) where {Tv, Tt}
     censored = Vector{UInt8}(class)
+    times = s.times
+    starts = first.(s.gaps)
     @inbounds for n in 1:(length(τ) - 1)
-        τ[n] > horizon && (censored[n] = CLASS_RIGHT_CENSORED)
+        τ[n] > horizon || continue
+        if mode === :exact && class[n] == CLASS_GAP_CROSSING
+            # the passage may lie in the gap: the wait exceeds the horizon only when
+            # the observations before the gap already span it (the lower bound of
+            # `classify`)
+            t_n = times[n]
+            g = searchsortedfirst(starts, t_n + one(Tt))
+            last_observation_before(times, starts[g]) - t_n >= horizon || continue
+        end
+        censored[n] = CLASS_RIGHT_CENSORED
     end
     return censored
 end

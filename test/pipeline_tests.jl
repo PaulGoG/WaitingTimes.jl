@@ -227,6 +227,16 @@ end
           tm.values[3] ≈ (12 - 10.5) * 100 / 10.5
     @test tm.values[4] ≈ (6 - 11.5) * 100 / 11.5
     @test_throws ArgumentError trailing_mean_fluctuations(raw_from([0.0, 1.0]); window = 1)
+    # an unsigned window is the same window, also while fewer values precede
+    x5 = [10.0, 11.0, 12.0, 6.0, 9.0]
+    @test isequal(trailing_mean_fluctuations(raw_from(x5); window = UInt(3)).values,
+        trailing_mean_fluctuations(raw_from(x5); window = 3).values)
+    # after a spike the trailing mean carries the rounding of its own window: the
+    # deviation is x_k minus the mean of the two values before it, summed directly (a
+    # running sum through 1e12 is off by 1e-5 here)
+    x = [1.1, 1.3, 1e12, 1.7, 1.9, 1.6, 1.8, 1.4]
+    dev = trailing_mean_fluctuations(raw_from(x); window = 2, denominator = :none).values
+    @test all(abs(dev[k] - (x[k] - (x[k - 1] + x[k - 2]) / 2)) <= 4 * eps(2.0) for k in 6:8)
     # the shift of the original analysis: the minimum becomes 1 before the percentage
     sh = trailing_mean_fluctuations(raw_from([-4.0, 1.0, 6.0]); window = 1, offset = :auto)
     @test sh.record.steps[end].summary["shift"] == 5.0

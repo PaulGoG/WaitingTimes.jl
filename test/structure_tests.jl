@@ -147,6 +147,13 @@ end
     @test segment_lengths(t2) == [1, 1]
     @test [(r.kind_before, r.kind_after) for r in segment_table(t2)] ==
           [("", "session"), ("hole", "")]
+    # at the end of Int64 the number of grid positions and the stop of the last run do
+    # not fit: refused rather than wrapped around
+    edge = QuantizedSeries(Int32[1, 2, 3], [0, 1, typemax(Int64)], 0)
+    @test_throws OverflowError record_length(edge)
+    @test_throws OverflowError segment_table(edge)
+    # a spacing beyond the time type is a gap
+    @test detect_gaps(Int8[-100, 100], 1) == [(Int8(-99), Int8(100))]
 end
 
 @testset "Index time axis" begin
