@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
-## [Unreleased]
+## [0.7.2] - 2026-11-29
 
 Fixes found in a review of every change since 0.6.1.
 
