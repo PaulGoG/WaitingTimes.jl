@@ -708,12 +708,20 @@ $(TYPEDSIGNATURES)
 
 Write `README.md` into the collection directory: what the collection is, its
 files in one paragraph, and how to load it; regenerated after every session.
+The file formats named are those of the files present (sessions configured
+with different `[output].format` write partitions of both formats), `format`
+where there is none yet.
 """
 function write_collection_readme(dir::AbstractString, meta::AbstractDict,
         entries::AbstractVector, format::Symbol)
     series = meta["series"]
     steps = preprocessing_steps(series)
     ext = file_extension(format)
+    partition_exts = sort!(unique(String[lstrip(last(splitext(String(e["file"]))), '.')
+                                         for e in entries]))
+    isempty(partition_exts) && push!(partition_exts, ext)
+    stored = filter(x -> isfile(joinpath(dir, "series." * x)), ["arrow", "csv"])
+    series_ext = isempty(stored) ? ext : first(stored)
     deltas = [e["delta"] for e in entries]
     unit = String(series["time_unit"])
     axis = String(get(series, "time_axis", "elapsed"))
@@ -744,10 +752,14 @@ function write_collection_readme(dir::AbstractString, meta::AbstractDict,
                 "; the descriptor is copied verbatim to `", SOURCE_FILE, "`.")
         println(io, "- Sessions: ", length(get(meta, "sessions", Any[])), ".\n")
         println(io, "## Files\n")
-        println(io, "One partition per threshold under `distributions/delta=<δ>.", ext,
-            "` (`tau` in ", unit, "s, `count`, `pmf`, `cdf`, `ccdf`, `count_exact`, ",
+        println(io, "One partition per threshold under `distributions/delta=<δ>.",
+            join(partition_exts, "` or `."), "`",
+            length(partition_exts) > 1 ?
+            " (sessions wrote different formats; `index.toml` names the file of each threshold)" :
+            "",
+            " (`tau` in ", unit, "s, `count`, `pmf`, `cdf`, `ccdf`, `count_exact`, ",
             "`count_gap_crossing`) with its censoring histogram (`lower`, `count`) under ",
-            "`censoring/`; the prepared series (`series.", ext, "`, `series.toml`) with its ",
+            "`censoring/`; the prepared series (`series.", series_ext, "`, `series.toml`) with its ",
             "gaps and segments (`gaps.csv`, `segments.csv`); `index.toml` and `summary.csv` ",
             "with the per-threshold statistics; the provenance in `metadata.toml`, ",
             "`config.toml`, `", MANIFEST_FILE, "`, `hardware.txt` and `sessions/`",

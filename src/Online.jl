@@ -26,9 +26,11 @@ equal `empirical_distribution(τ, δ, s; horizon)` of the batch evaluation.
 
 `late_policy` governs a sample whose time does not exceed the previous one
 (a late print on an interleaved tape): `:error` throws, `:skip` counts it in
-`n_late` and ignores it. `bound_policy` governs a value above `upper_bound`:
-`:error` throws, `:skip` counts it in `n_above_bound` and treats it as a
-missing observation (on a sample-indexed stream it keeps its index).
+`n_late` and ignores it. `bound_policy` governs a value above `upper_bound`,
+`Inf` and values beyond the value type included: `:error` throws, `:skip`
+counts it in `n_above_bound` and treats it as a missing observation (on a
+sample-indexed stream it keeps its index). Below the bound, a non-finite value
+raises an `ArgumentError` and a value beyond the value type an `OverflowError`.
 
 Feed with `push!(est, t, x)` with the time of every observation, or on a
 sample-indexed stream with `push!(est, x)` and `push!(est, missing)` for a
@@ -92,6 +94,21 @@ function OnlineWaitingTimes(deltas::AbstractVector, digits::Integer;
         accumulators, late_policy, ub, bound_policy, 0, 0, 0, 0, zero(Tt))
 end
 
+"""
+Whether the real value `x` lies above the declared upper bound on the grid of
+the estimator: `quantize(x, digits) > upper_bound`, also for `Inf` and for
+values beyond the value type or the `Int64` grid, which `quantize` and
+`grid_value` refuse. `NaN` and `-Inf` lie above no bound.
+"""
+function above_bound(est::OnlineWaitingTimes, x::Real)
+    ub = est.upper_bound
+    (ub === nothing || isnan(x)) && return false
+    isinf(x) && return x > 0
+    scaled = round(Float64(x); digits = est.digits) * 10.0^est.digits
+    abs(scaled) < 9.0e18 || return scaled > 0
+    return round(Int64, scaled) > ub
+end
+
 "quantise one real value to the grid of the estimator, as `quantize` does"
 grid_value(est::OnlineWaitingTimes{Tv}, x::Real) where {Tv} = grid_value(Tv, est.digits, x)
 function grid_value(::Type{Tv}, digits::Integer, x::Real) where {Tv <: Integer}
@@ -116,15 +133,17 @@ function Base.push!(est::OnlineWaitingTimes{Tv, Tt}, t::Integer, x::Real) where 
         est.n_late += 1
         return 0
     end
-    q = grid_value(est, x)
+    # the bound is tested on the real value, so that a value above it is skipped
+    # also when it does not fit the value type
     ub = est.upper_bound
-    if ub !== nothing && q > ub
+    if above_bound(est, x)
         est.bound_policy === :error && throw(ArgumentError(
             "value $x at time $t exceeds the declared upper bound $(ub / 10.0^est.digits)",
         ))
         est.n_above_bound += 1
         return 0
     end
+    q = grid_value(est, x)
     # without a bound an overflowing target is an error: raise it before any state is fed
     if ub === nothing
         d_max = Tv(maximum(δ -> δ.d, est.thresholds))

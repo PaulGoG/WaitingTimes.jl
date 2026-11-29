@@ -3,6 +3,76 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
+## [Unreleased]
+
+Fixes found in a review of every change since 0.6.1.
+
+### Fixed
+
+- `scripts/run_pipeline.jl` writes the index files when it is stopped with
+  Ctrl-C (`SIGINT`). A script run ended on that signal without raising an
+  `InterruptException`, so the partitions written since the last checkpoint
+  stayed out of the index (55 files, none indexed, in a run stopped before its
+  first checkpoint), and the next run computed them again. A process ended by
+  another signal still resumes from its last checkpoint.
+- The error that stops a session, or refuses it before it writes anything, is
+  written to `run.log` with its backtrace. The log of a session refused by the
+  memory bound, the identity or the stored series did not say why.
+- The `README.md` of a collection names the formats of the files it holds.
+  Sessions configured with different `[output].format` (`configs/quickstart.toml`
+  writes CSV and `configs/eur_usd.toml`, which names the same collection, Arrow)
+  write partitions of both formats, and the README named only the format of the
+  latest session, also for the series file the first session wrote.
+- `OnlineWaitingTimes` tests `upper_bound` on the real value before quantising
+  it: under `bound_policy = :skip` a value above the bound that does not fit the
+  value type, and `Inf`, raised an `OverflowError` or an `ArgumentError` and
+  stopped the stream instead of being skipped.
+- `DeviceSearch` refuses value and time types wider than 64 bits with an
+  `ArgumentError`; the SPIR-V targets, among them the CPU backend of
+  KernelAbstractions 0.10, have no 128-bit integers, and the kernel failed to
+  compile.
+- `QuantizedSeries` refuses `Bool` values and times: `Bool + Bool` is an
+  `Int`, and the segment tree raised a `MethodError` where the other kernels
+  returned waiting times.
+- A tick configuration whose time column is empty, set in the file or passed
+  on by a base configuration such as `quickstart.toml` with
+  `time_unit = "sample"`, is refused with advice an overlay can follow (set
+  `time_column = "time_ns"` and `time_unit = "nanosecond"`); the message asked
+  to omit keys inherited from the base, or named a time unit the file did not
+  set.
+
+### Changed
+
+- The four-argument `empirical_distribution` refuses classes other than those
+  `classify(τ, s)` gives, at every candidate index and with or without a
+  horizon (`ArgumentError`). It refused a gap-crossing class with no gap after
+  it only when the wait exceeded the horizon, and accepted an exact class on
+  an index without a passage, or a code that is no class.
+- Documentation: the horizon rule of `:exact` mode takes a passage to be
+  possible at every time unit of a gap, as the lower bounds of `classify` do,
+  so that on a time axis whose sampling step exceeds one unit, or before a
+  declared gap that starts after the last observation, a wait whose first
+  possible passage on the sampling grid lies beyond the horizon stays
+  gap-crossing (the shipped configurations use unit steps, where the rule is
+  exact); a kernel checks a workspace it is passed against the series by its
+  length only; the distributions of `OnlineWaitingTimes` equal those of the
+  batch evaluation on a series without gaps, and a value skipped under
+  `bound_policy = :skip` makes the batch series gapped; the pending heap under
+  a horizon holds at most, not below, twice the samples of one horizon or 1024
+  entries; interrupts and signals on the Pipeline page, the session log on the
+  Provenance page.
+
+### Added
+
+- Tests: every kernel against the definition evaluated in `BigInt` at the
+  ends of nine value types and five time types, with the threshold one beyond
+  the headroom raising an `OverflowError`; the gap-crossing lower bound and
+  the horizon on series with two gaps inside one wait; the horizon on a time
+  axis of step 60; inconsistent classes; the upper bound before the value type;
+  128-bit types refused by the device kernel and `Bool` series refused; the
+  tick message; the session log of a refused session; the README of a
+  collection written in two formats.
+
 ## [0.7.1] - 2026-11-28
 
 Fixes found in a review of 0.6.2 and 0.7.0, and the small items left open by

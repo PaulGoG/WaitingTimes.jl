@@ -142,6 +142,20 @@ end
         @test_throws ArgumentError load_settings(write_config(D("input" =>
             D("path" => ticks, "format" => "tick", "value_column" => "price",
                 "epoch_unit" => "second"))))
+        # an empty time column on tick files, alone or with the time unit "sample" a
+        # base configuration such as quickstart.toml passes on: advice that an overlay
+        # can follow
+        for extra in (D("time_column" => ""), D("time_column" => "", "time_unit" => "sample"))
+            err = try
+                load_settings(write_config(D("input" => merge(
+                    D("path" => ticks, "format" => "tick", "value_column" => "price"),
+                    extra))))
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError && occursin("time_column = \"time_ns\"", err.msg)
+        end
         @test_throws ArgumentError load_settings(write_config(D("preprocessing" =>
             D("steps" => Any[D("op" => "teleport")]))))
         @test_throws ArgumentError load_settings(write_config(D("preprocessing" =>
@@ -1373,12 +1387,29 @@ end
                 e
             end
             @test err isa ArgumentError && occursin("max_ram_gb", err.msg)
-            # the refused session has written nothing but its log
+            # the refused session has written nothing but its log, which states why
             cdir = only_collection(dir)
+            @test occursin("max_ram_gb", read(joinpath(cdir, "run.log"), String))
             @test isempty(readdir(joinpath(cdir, "sessions")))
             @test !isfile(joinpath(cdir, "config.toml")) &&
                   !isfile(joinpath(cdir, "metadata.toml")) &&
                   !isfile(joinpath(cdir, "series.toml"))
+        end
+    end
+
+    @testset "Collection README after sessions of two output formats" begin
+        mktempdir() do dir
+            run_pipeline(quickstart_variant(dir, "csv"; values = [0.0005, 0.001]))
+            arrow = TOML.parsefile(quickstart_variant(dir, "arrow"; values = [0.0015]))
+            arrow["output"]["format"] = "arrow"
+            open(io -> TOML.print(io, arrow), joinpath(dir, "arrow.toml"), "w")
+            run_pipeline(joinpath(dir, "arrow.toml"))
+            cdir = only_collection(dir)
+            @test sort!(last.(splitext.(readdir(joinpath(cdir, "distributions"))))) ==
+                  [".arrow", ".csv", ".csv"]
+            readme = read(joinpath(cdir, "README.md"), String)
+            @test occursin("`distributions/delta=<δ>.arrow` or `.csv`", readme)
+            @test occursin("`series.csv`", readme) && !occursin("series.arrow", readme)
         end
     end
 

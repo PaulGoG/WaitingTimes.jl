@@ -11,7 +11,10 @@ forward from its position until the target is reached, after an O(1)
 censoring test on the host-computed suffix maxima. Provided by the
 KernelAbstractions extension (`using KernelAbstractions`) on its CPU backend
 and on every GPU backend probed through the CUDA, AMDGPU, oneAPI or Metal
-extension. Results equal [`NaiveSearch`](@ref) bit for bit. Work is that of
+extension. Results equal [`NaiveSearch`](@ref) bit for bit. Value and time
+types wider than 64 bits are refused with an `ArgumentError`: the SPIR-V
+targets (oneAPI, and the CPU backend of KernelAbstractions 0.10) have no
+128-bit integers. Work is that of
 the guarded scan ([`scan_work`](@ref) with `guarded = true`); as a reference
 kernel it is bounded by `[limits].max_reference_work` before a check is
 launched.
@@ -20,6 +23,15 @@ struct DeviceSearch{B} <: AbstractSearch
     backend::B
 end
 DeviceSearch() = DeviceSearch(get_best_backend(; prefer = :none))
+
+"refuse value or time types the device kernel cannot compile for"
+function check_device_types(::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
+    sizeof(Tv) <= 8 && sizeof(Tt) <= 8 || throw(ArgumentError(
+        "DeviceSearch takes value and time types of at most 64 bits, got $Tv values " *
+        "and $Tt times; use another kernel",
+    ))
+    return nothing
+end
 
 # values, times, suffix maxima and result buffer on the backend: host memory on
 # the CPU backend, device memory on a GPU (bounded there by [limits].max_vram_gb)

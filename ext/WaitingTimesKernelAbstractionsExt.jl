@@ -16,6 +16,7 @@ end
 
 function WaitingTimes.workspace(alg::DeviceSearch{<:Backend},
         s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
+    WaitingTimes.check_device_types(s)
     N = length(s)
     upload(x) = copyto!(KernelAbstractions.allocate(alg.backend, eltype(x), length(x)), x)
     return DeviceWorkspace(
@@ -46,6 +47,7 @@ function WaitingTimes.waiting_times!(τ::AbstractVector{Tt}, s::QuantizedSeries{
         workspace::Union{Nothing, DeviceWorkspace} = nothing) where {Tv, Tt}
     N = length(s)
     length(τ) == N || throw(DimensionMismatch("τ has length $(length(τ)), series has $N"))
+    WaitingTimes.check_device_types(s)
     d = check_threshold(s, δ)
     ws = workspace === nothing ? WaitingTimes.workspace(alg, s) : workspace
     ws.N == N || throw(DimensionMismatch("workspace was built for another series"))

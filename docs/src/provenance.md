@@ -79,7 +79,8 @@ fingerprint: host, CPU, cores, memory, BLAS threads and a GPU backend's
 device report. Its `status` is `"running"` while the session
 computes and `"completed"` once the record is final; a session file still at
 `"running"` belongs to an interrupted run, whose partitions `index.toml`
-lists up to its last rewrite. `sessions/<id>.hardware.txt`, and `hardware.txt`
+lists up to its last rewrite; `run.log` ends with the error that stopped it,
+unless the process was killed. `sessions/<id>.hardware.txt`, and `hardware.txt`
 for the latest session, carry `versioninfo` and the device report. Arrow partitions also carry the
 collection identifier, threshold and session in their schema metadata; CSV
 partitions carry none. A collection of schema 2 (WaitingTimes 0.2) is read

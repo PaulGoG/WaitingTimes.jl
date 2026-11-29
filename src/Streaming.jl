@@ -43,7 +43,7 @@ as the data respect the bound. It bounds the pending set in the second case
 only: under a drift the unreached targets lie below any bound. `horizon` is
 the longest wait, in time units, kept pending, and bounds the pending set in
 either case: an index older than the horizon is evicted and counted as
-censored, so resolved waits satisfy ``\\tau \\le H`` and the heap stays below
+censored, so resolved waits satisfy ``\\tau \\le H`` and the heap holds at most
 twice the largest number of samples that have fallen within one horizon, or
 `MIN_COMPACTION` entries, whichever is larger.
 

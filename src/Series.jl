@@ -83,7 +83,8 @@ never alter a waiting time (elapsed-time semantics, as in the original
 analysis). Every gap carries its kind (one of [`GAP_KINDS`](@ref), or several
 joined by `+`) and the source it was declared from. Times strictly increase, and
 the record spans at most `typemax(Tt)`, so that every waiting time fits the time
-type; a series outside either rule is refused with an `ArgumentError`.
+type; a series outside either rule, or with `Bool` values or times, is refused
+with an `ArgumentError`.
 
 $(TYPEDFIELDS)
 """
@@ -116,6 +117,10 @@ struct QuantizedSeries{Tv <: Integer, Tt <: Integer}
             "values ($(length(values))) and times ($(length(times))) differ in length",
         ))
         isempty(values) && throw(ArgumentError("a series needs at least one observation"))
+        # Bool + Bool is an Int: the kernels need targets of the value type
+        (Tv === Bool || Tt === Bool) && throw(ArgumentError(
+            "values and times must be integers other than Bool, got $Tv values and $Tt times",
+        ))
         time_unit in TIME_UNITS ||
             throw(ArgumentError("time_unit must be one of $(TIME_UNITS), got :$time_unit"))
         for i in 2:length(times)

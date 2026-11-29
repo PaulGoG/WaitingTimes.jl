@@ -385,6 +385,21 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             no_gap, [WT.CLASS_GAP_CROSSING, WT.CLASS_RIGHT_CENSORED,
                 WT.CLASS_RIGHT_CENSORED];
             mode = :exact, horizon = 1)
+        # refused also with a wait within the horizon, or without one: a gap-crossing
+        # class with no gap, an exact class on an index without a passage, a code that
+        # is no class
+        @test_throws ArgumentError empirical_distribution([1, 0, 0], threshold(1, no_gap),
+            no_gap, [WT.CLASS_GAP_CROSSING, WT.CLASS_RIGHT_CENSORED,
+                WT.CLASS_RIGHT_CENSORED];
+            mode = :exact, horizon = 1)
+        down = QuantizedSeries([1.0, 0.0], 0)
+        @test_throws ArgumentError empirical_distribution(Int64[0, 0], threshold(1, down),
+            down, [WT.CLASS_EXACT, WT.CLASS_RIGHT_CENSORED])
+        flat = QuantizedSeries([1.0, 1.0], 0)
+        @test_throws ArgumentError empirical_distribution(Int64[1, 0], threshold(0, flat),
+            flat, UInt8[7, WT.CLASS_RIGHT_CENSORED])
+        @test empirical_distribution(Int64[1, 0], threshold(0, flat), flat,
+            [WT.CLASS_EXACT, WT.CLASS_RIGHT_CENSORED]).n_exact == 1
         # gaps that begin right after the first observation and end at the last:
         # times 1 | gap [2, 4) | 4 5 | gap [6, 7) | 7 ; A = 1 | 3 2 | 5
         ends = QuantizedSeries([1.0, missing, missing, 3.0, 2.0, missing, 5.0], 0)
@@ -399,6 +414,44 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
         class, lower, upper = classify(waiting_times(ends, 10), ends)
         @test all(==(WT.CLASS_RIGHT_CENSORED), class) && lower == [0, 1, 0, 0]
         @test upper == [typemax(Int64), typemax(Int64), typemax(Int64), 0]
+        # two gaps inside one wait: the lower bound, and with it the horizon rule, is
+        # measured to the last observation before the first gap after t_n, not the gap
+        # before the passage (which gives the lower bounds 6 5 4 2 1 0, and at horizon 3
+        # in :exact mode (0, 3, 3), at horizon 2 (0, 2, 4)).
+        # times 1 2 3 | gap [4, 5) | 5 6 7 | gap [8, 10) | 10 ; A = 1 0 0 | 0 0 0 | 5
+        two = QuantizedSeries(
+            Union{Missing, Float64}[1, 0, 0, missing, 0, 0, 0, missing, missing, 5], 0)
+        @test two.times == [1, 2, 3, 5, 6, 7, 10] && two.gaps == [(4, 5), (8, 10)]
+        τ_two = waiting_times(two, 3)
+        @test τ_two == [9, 8, 7, 5, 4, 3, 0]
+        class, lower, _ = classify(τ_two, two)
+        @test all(==(WT.CLASS_GAP_CROSSING), class[1:6]) && lower == [2, 1, 0, 2, 1, 0, 0]
+        for (mode, H, totals) in ((:exact, 3, (0, 6, 0)), (:exact, 2, (0, 4, 2)),
+            (:elapsed, 3, (0, 1, 5)))
+            cut = empirical_distribution(τ_two, threshold(3, two), two; mode, horizon = H)
+            @test (cut.n_exact, cut.n_gap_crossing, cut.n_right_censored) == totals
+        end
+        # an index that starts between the two gaps; the gap before the passage would
+        # give the lower bounds 1 3 2 0 and (1, 1, 2) at horizon 2.
+        # times 1 2 3 | gap [4, 5) | 5 | gap [6, 8) | 8 ; A = 1 5 2 | 3 | 9
+        between = QuantizedSeries(
+            Union{Missing, Float64}[1, 5, 2, missing, 3, missing,
+                missing, 9], 0)
+        τ_between = waiting_times(between, 3)
+        @test τ_between == [1, 6, 5, 3, 0]
+        @test classify(τ_between, between)[2] == [1, 1, 0, 0, 0]
+        cut = empirical_distribution(τ_between, threshold(3, between), between;
+            mode = :exact, horizon = 2)
+        @test (cut.n_exact, cut.n_gap_crossing, cut.n_right_censored) == (1, 3, 0)
+        # sampling step 60: the first grid time in the gap [61, 180) after t = 0 is 120,
+        # beyond the horizon 90, but the rule takes a passage to be possible at every
+        # time unit of the gap, so both waits stay gap-crossing
+        coarse = QuantizedSeries([0.0, 0.0, 5.0], 0; times = [0, 60, 180], cadence = 60)
+        @test coarse.gaps == [(61, 180)]
+        cut = empirical_distribution(
+            waiting_times(coarse, 5), threshold(5, coarse), coarse;
+            mode = :exact, horizon = 90)
+        @test (cut.n_exact, cut.n_gap_crossing, cut.n_right_censored) == (0, 2, 0)
     end
 
     @testset "Empirical distribution" begin
@@ -499,16 +552,74 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
                 negative, Threshold(Int64(typemax(Int32)) + 1, 0), alg)
         end
         # 128-bit values: below a negative maximum the headroom exceeds the type
-        for alg in (NaiveSearch(), GuardedSearch())
+        for alg in (NaiveSearch(), GuardedSearch(), SegmentTreeSearch(), FenwickSweep(),
+            StreamingSearch())
             @test waiting_times(QuantizedSeries(Int128[-10, -5, -3], Int64[1, 2, 3], 0),
                 Threshold(2, 0), alg) == [1, 1, 0]
             @test waiting_times(QuantizedSeries(UInt128[1, 5, 3], Int64[1, 2, 3], 0),
                 Threshold(1, 0), alg) == [1, 0, 0]
         end
+        # the device kernel has no 128-bit integers on its SPIR-V targets; Bool + Bool is
+        # an Int, so Bool series are refused at construction
+        @test_throws ArgumentError waiting_times(
+            QuantizedSeries(Int128[1, 2], Int64[1, 2], 0), 0, DeviceSearch())
+        @test_throws ArgumentError waiting_times(
+            QuantizedSeries(Int64[1, 2], Int128[1, 2], 0), 0, DeviceSearch())
+        @test_throws ArgumentError QuantizedSeries(Bool[false, true], Int64[1, 2], 0)
+        @test_throws ArgumentError QuantizedSeries(Int64[1, 2], Bool[false, true], 0)
         s = QuantizedSeries([3.0, 3.0], 0)
         @test WT.first_at_least(WT.workspace(SegmentTreeSearch(), s), 3, Int32(0)) == 0
         @test_throws DimensionMismatch waiting_times!(
             [zeros(Int, 2)], s, [Threshold(0, 0), Threshold(1, 0)], FenwickSweep())
+    end
+
+    @testset "Every kernel at the ends of the value and time types" begin
+        # the definition evaluated in BigInt on series whose times start at typemin(Tt)
+        # and span exactly typemax(Tt), with values drawn half among the ends of Tv
+        function reference_big(q, t, d)
+            τ = zeros(BigInt, length(q))
+            for n in 1:(length(q) - 1)
+                m = findfirst(j -> j > n && big(q[j]) >= big(q[n]) + d, eachindex(q))
+                m === nothing || (τ[n] = big(t[m]) - big(t[n]))
+            end
+            return τ
+        end
+        rng = StableRNG(20261129)
+        host = (NaiveSearch(), GuardedSearch(), SegmentTreeSearch(), FenwickSweep(),
+            StreamingSearch())
+        for Tv in (Int8, UInt8, Int16, Int32, UInt32, Int64, UInt64, Int128, UInt128),
+            Tt in (Int8, UInt8, Int32, UInt64, Int128)
+
+            ends = Tv[typemin(Tv), typemin(Tv) + one(Tv), zero(Tv), one(Tv),
+                typemax(Tv) - one(Tv), typemax(Tv)]
+            # the device kernel compiles once per pair of types: two value types suffice
+            algs = Tv in (Int8, UInt64) && sizeof(Tt) <= 8 ? (host..., DeviceSearch()) :
+                   host
+            span = Int128(typemax(Tt))
+            for _ in 1:3
+                offsets = sort!(unique!([rand(rng, Int128(1):(span - 1))
+                                         for _ in 1:rand(rng, 0:14)]))
+                t = Tt.(big(typemin(Tt)) .+ vcat(0, offsets, span))
+                q = [rand(rng) < 0.5 ? rand(rng, ends) : rand(rng, Tv) for _ in t]
+                s = QuantizedSeries(q, t, 0)
+                M = big(maximum(q))
+                headroom = M >= 0 ? big(typemax(Tv)) - M : big(typemax(Tv))
+                for d in unique!(filter(<=(headroom),
+                    BigInt[0, 1, min(headroom, typemax(Int64))]))
+                    ref = reference_big(q, t, d)
+                    for alg in algs
+                        τ = waiting_times(s, Threshold(Int64(d), 0), alg)
+                        @test eltype(τ) == Tt && big.(τ) == ref
+                    end
+                end
+                if headroom < typemax(Int64)
+                    for alg in algs
+                        @test_throws OverflowError waiting_times(
+                            s, Threshold(Int64(headroom + 1), 0), alg)
+                    end
+                end
+            end
+        end
     end
 
     @testset "Streaming evaluation" begin
@@ -802,6 +913,20 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
               WT.counts(d_skip) == WT.counts(d_holed) &&
               d_skip.n_right_censored == d_holed.n_right_censored
         @test_throws ArgumentError push!(OnlineWaitingTimes([0.3], 2; upper_bound = 1.0), 1.5)
+        # the bound is tested before the value type: a value above it is skipped also
+        # when it does not fit Int16 (10^6 on the grid), and Inf with it; below the
+        # bound such values stay errors
+        narrow = OnlineWaitingTimes([0.1], 1; value_type = Int16, upper_bound = 100.0,
+            bound_policy = :skip)
+        @test push!(narrow, 1e5) == 0 && push!(narrow, Inf) == 0 &&
+              push!(narrow, 1e300) == 0
+        @test narrow.n_above_bound == 3 && narrow.n_seen == 0
+        @test_throws ArgumentError push!(narrow, NaN)
+        @test_throws ArgumentError push!(narrow, -Inf)
+        @test_throws OverflowError push!(narrow, -1e5)
+        @test_throws ArgumentError push!(
+            OnlineWaitingTimes([0.1], 1; value_type = Int16,
+                upper_bound = 100.0), 1e5)
         @test_throws ArgumentError OnlineWaitingTimes([0.3], 2; bound_policy = :clip)
     end
 

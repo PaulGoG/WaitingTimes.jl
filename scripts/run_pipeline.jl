@@ -49,6 +49,9 @@ if settings.search === :device || settings.reference_kernel === :device
     WaitingTimes.Backends.load_device_packages(settings.backend)
 end
 
+# Ctrl-C (SIGINT) raises an InterruptException instead of ending the process, so
+# that the session writes its index files of the partitions computed so far
+Base.exit_on_sigint(false)
 handle = generate(settings)
 println("collection ", handle.id, " at ", handle.dir)
 println(

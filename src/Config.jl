@@ -513,6 +513,13 @@ function parse_input(raw, config_dir)
                   as_column(time_column_raw, "input", "time_column")
     time_unit = as_symbol(get(inp, "time_unit", tick ? "nanosecond" : "sample"), "input",
         "time_unit", TIME_UNITS)
+    # before the general rules, which would name a time_unit the file may not set
+    tick && time_column === nothing &&
+        throw(ArgumentError(
+            "[input] format = \"tick\" reads its times from a column of the tick files, " *
+            "but time_column is \"\" (set here or in the base configuration); set " *
+            "time_column = \"time_ns\" and time_unit = \"nanosecond\", the tick defaults",
+        ))
     time_column === nothing && time_unit !== :sample &&
         throw(ArgumentError(
             "[input] time_unit = :$time_unit requires a time_column",
@@ -520,11 +527,6 @@ function parse_input(raw, config_dir)
     time_column !== nothing && time_unit === :sample &&
         throw(ArgumentError(
             "[input] a time_column requires a time_unit other than \"sample\"",
-        ))
-    tick && time_column === nothing &&
-        throw(ArgumentError(
-            "[input] format = \"tick\" reads the time column of the tick files; omit " *
-            "time_column and time_unit for the defaults (\"time_ns\", \"nanosecond\")",
         ))
     time_axis = as_symbol(get(inp, "time_axis", "elapsed"), "input", "time_axis",
         (:elapsed, :index))

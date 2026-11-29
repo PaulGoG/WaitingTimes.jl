@@ -72,8 +72,11 @@ identifier.
 
 `index.toml` and `summary.csv` are rewritten at every checkpoint
 (`[run].checkpoint_seconds`, 10 s by default), at the end of the session, and
-when the session stops on an error or an interrupt, so an interrupted run
-resumes from the partitions already written. A threshold enters the index once
+when the session stops on an error or an interrupt (Ctrl-C, or `SIGINT`, in
+the REPL or under `scripts/run_pipeline.jl`), so an interrupted run resumes
+from the partitions already written. A process ended by another signal
+(`SIGTERM`, `SIGKILL`; the way to stop a run of `scripts/launch_run.jl` other
+than `kill -INT`) resumes from its last checkpoint. A threshold enters the index once
 all its files are written, and the thresholds rewritten under
 `[output].overwrite` leave the index files before the first of them is written
 again, so a killed process, or an error while the
@@ -82,7 +85,7 @@ next run computes that threshold again and backs up the files it finds in their
 place. An overwrite session that stops also leaves out the thresholds it has
 not written again yet: their old files stay, and the next run computes them
 and backs the files up. The identity, the stored series and the memory bound are checked before
-a session writes any file but its log. `metadata.toml` lists the sessions that
+a session writes any file but its log, which records the refusal. `metadata.toml` lists the sessions that
 completed; an interrupted one is known by its record under `sessions/`, still
 at `status = "running"`, and by the index entries that name it. With reference
 checks enabled the kernel is first compared with the reference kernel on the

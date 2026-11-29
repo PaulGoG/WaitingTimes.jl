@@ -87,7 +87,9 @@ Series-level precomputation of `alg` on `s`, reused across thresholds:
 `nothing` for [`NaiveSearch`](@ref) and [`StreamingSearch`](@ref), the suffix
 maxima (`SearchWorkspace`) for [`GuardedSearch`](@ref), a `MaxTree` for
 [`SegmentTreeSearch`](@ref), a `FenwickWorkspace` for [`FenwickSweep`](@ref),
-and the device-resident arrays for [`DeviceSearch`](@ref).
+and the device-resident arrays for [`DeviceSearch`](@ref). A kernel checks a
+workspace it is passed against the series by length only: the workspace of
+another series of the same length gives wrong waiting times.
 """
 workspace(::NaiveSearch, ::QuantizedSeries) = nothing
 workspace(::GuardedSearch, s::QuantizedSeries) = SearchWorkspace(suffix_maximum(s.values))
@@ -148,7 +150,8 @@ end
 Waiting times of every index of `s` at threshold `δ` into `τ` (length `N`),
 in the time unit of `s` and of the element type of `s.times`, with `0` where
 no passage is observed. `workspace` is built on demand for kernels that need
-one.
+one; a workspace passed in must be `workspace(alg, s)` of this series, which
+is checked by its length only.
 """
 function waiting_times!(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}, δ::Threshold,
         alg::NaiveSearch; workspace = nothing) where {Tv, Tt}

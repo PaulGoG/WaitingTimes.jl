@@ -27,7 +27,9 @@ $(TYPEDSIGNATURES)
 
 Run `f()` with a logger that writes to the terminal (a `TerminalLogger` when
 `stderr` is a TTY, else a plain `ConsoleLogger`) and appends plain text to
-`log_path`, both at `level`. Returns the value of `f()`.
+`log_path`, both at `level`. An error raised by `f` is written to the file
+with its backtrace before it propagates, so that the log of a session states
+why it stopped. Returns the value of `f()`.
 """
 function with_run_logging(f, log_path::AbstractString; level::Symbol = :info)
     min_level = log_level(level)
@@ -36,7 +38,17 @@ function with_run_logging(f, log_path::AbstractString; level::Symbol = :info)
     io = open(log_path, "a")
     try
         file = MinLevelLogger(FileLogger(io), min_level)
-        return with_logger(f, TeeLogger(console, file))
+        return with_logger(TeeLogger(console, file)) do
+            try
+                f()
+            catch err
+                # the console shows the error as it propagates; the file keeps it
+                with_logger(file) do
+                    @error "stopped" exception = (err, catch_backtrace())
+                end
+                rethrow()
+            end
+        end
     finally
         close(io)
     end
