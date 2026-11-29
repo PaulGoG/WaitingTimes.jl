@@ -13,11 +13,13 @@ Fixes found in a review of every change since 0.6.1.
   Ctrl-C (`SIGINT`). A script run ended on that signal without raising an
   `InterruptException`, so the partitions written since the last checkpoint
   stayed out of the index (55 files, none indexed, in a run stopped before its
-  first checkpoint), and the next run computed them again. A process ended by
-  another signal still resumes from its last checkpoint.
+  first checkpoint), and the next run computed them again. The script then exits
+  with status 130. A process ended by another signal still resumes from its
+  last checkpoint.
 - The error that stops a session, or refuses it before it writes anything, is
-  written to `run.log` with its backtrace. The log of a session refused by the
-  memory bound, the identity or the stored series did not say why.
+  written to `run.log` with its stack trace. The log of a session refused by the
+  memory bound, the identity or the stored series did not say why, and the
+  file logger wrote the backtrace of a failed index write as raw pointers.
 - The `README.md` of a collection names the formats of the files it holds.
   Sessions configured with different `[output].format` (`configs/quickstart.toml`
   writes CSV and `configs/eur_usd.toml`, which names the same collection, Arrow)

@@ -42,9 +42,10 @@ function with_run_logging(f, log_path::AbstractString; level::Symbol = :info)
             try
                 f()
             catch err
-                # the console shows the error as it propagates; the file keeps it
+                # the console shows the error as it propagates; the file keeps it,
+                # formatted, since the file logger prints an exception tuple raw
                 with_logger(file) do
-                    @error "stopped" exception = (err, catch_backtrace())
+                    @error "stopped" error = sprint(showerror, err, catch_backtrace())
                 end
                 rethrow()
             end

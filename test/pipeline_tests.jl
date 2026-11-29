@@ -1389,7 +1389,8 @@ end
             @test err isa ArgumentError && occursin("max_ram_gb", err.msg)
             # the refused session has written nothing but its log, which states why
             cdir = only_collection(dir)
-            @test occursin("max_ram_gb", read(joinpath(cdir, "run.log"), String))
+            log = read(joinpath(cdir, "run.log"), String)
+            @test occursin("max_ram_gb", log) && occursin("Stacktrace", log)
             @test isempty(readdir(joinpath(cdir, "sessions")))
             @test !isfile(joinpath(cdir, "config.toml")) &&
                   !isfile(joinpath(cdir, "metadata.toml")) &&

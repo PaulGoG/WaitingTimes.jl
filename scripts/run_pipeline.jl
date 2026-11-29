@@ -50,9 +50,21 @@ if settings.search === :device || settings.reference_kernel === :device
 end
 
 # Ctrl-C (SIGINT) raises an InterruptException instead of ending the process, so
-# that the session writes its index files of the partitions computed so far
+# that the session writes its index files of the partitions computed so far; the
+# script then exits with status 130, as a shell does for a process ended by SIGINT
 Base.exit_on_sigint(false)
-handle = generate(settings)
+function interrupted(e)
+    e isa InterruptException ||
+        (e isa TaskFailedException && interrupted(e.task.exception)) ||
+        (e isa CompositeException && any(interrupted, e.exceptions))
+end
+handle = try
+    generate(settings)
+catch err
+    interrupted(err) || rethrow()
+    println(stderr, "interrupted by SIGINT; the session log records where it stopped")
+    exit(130)
+end
 println("collection ", handle.id, " at ", handle.dir)
 println(
     "session ", handle.session, ": ", length(handle.computed), " thresholds computed, ",

@@ -30,7 +30,8 @@ equal `empirical_distribution(τ, δ, s; horizon)` of the batch evaluation.
 `Inf` and values beyond the value type included: `:error` throws, `:skip`
 counts it in `n_above_bound` and treats it as a missing observation (on a
 sample-indexed stream it keeps its index). Below the bound, a non-finite value
-raises an `ArgumentError` and a value beyond the value type an `OverflowError`.
+or one beyond the `Int64` grid raises an `ArgumentError`, and a value beyond the
+value type an `OverflowError`.
 
 Feed with `push!(est, t, x)` with the time of every observation, or on a
 sample-indexed stream with `push!(est, x)` and `push!(est, missing)` for a

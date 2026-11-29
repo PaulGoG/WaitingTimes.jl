@@ -63,7 +63,8 @@ end
 $(TYPEDSIGNATURES)
 
 Empirical distribution of the waiting times `τ` (as returned by
-[`waiting_times`](@ref)) of `s` at `δ`. `mode = :elapsed` counts every observed
+[`waiting_times`](@ref)) of `s` at `δ`; other vectors are outside its domain
+(every `τ[n]` is zero or `t_m - t_n` for an observation `m` after `n`). `mode = :elapsed` counts every observed
 passage; `mode = :exact` keeps only passages without an intervening gap. With
 `horizon = H` (in the time unit of `s`) the waits known to exceed `H` are
 counted as right-censored, as [`WaitingTimeDistribution`](@ref) states for each
@@ -142,7 +143,7 @@ function check_classes(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
                    CLASS_EXACT
         class[n] == expected || throw(ArgumentError(
             "class $(Int(class[n])) of index $n disagrees with its waiting time " *
-            "$(τ[n]) on the series, which classify gives class $(Int(expected))",
+            "$(τ[n]) on the series, which is of class $(Int(expected))",
         ))
     end
     return nothing

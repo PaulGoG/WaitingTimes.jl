@@ -73,8 +73,8 @@ identifier.
 `index.toml` and `summary.csv` are rewritten at every checkpoint
 (`[run].checkpoint_seconds`, 10 s by default), at the end of the session, and
 when the session stops on an error or an interrupt (Ctrl-C, or `SIGINT`, in
-the REPL or under `scripts/run_pipeline.jl`), so an interrupted run resumes
-from the partitions already written. A process ended by another signal
+the REPL or under `scripts/run_pipeline.jl`, which then exits with status 130),
+so an interrupted run resumes from the partitions already written. A process ended by another signal
 (`SIGTERM`, `SIGKILL`; the way to stop a run of `scripts/launch_run.jl` other
 than `kill -INT`) resumes from its last checkpoint. A threshold enters the index once
 all its files are written, and the thresholds rewritten under

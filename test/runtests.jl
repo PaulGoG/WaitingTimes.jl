@@ -400,6 +400,14 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             flat, UInt8[7, WT.CLASS_RIGHT_CENSORED])
         @test empirical_distribution(Int64[1, 0], threshold(0, flat), flat,
             [WT.CLASS_EXACT, WT.CLASS_RIGHT_CENSORED]).n_exact == 1
+        # an exact class on a gap-crossing wait, a censored class on a resolved one
+        for wrong in ([WT.CLASS_EXACT, WT.CLASS_EXACT, WT.CLASS_GAP_CROSSING,
+            WT.CLASS_RIGHT_CENSORED, WT.CLASS_RIGHT_CENSORED],
+            [WT.CLASS_RIGHT_CENSORED, WT.CLASS_GAP_CROSSING, WT.CLASS_GAP_CROSSING,
+            WT.CLASS_RIGHT_CENSORED, WT.CLASS_RIGHT_CENSORED])
+            @test_throws ArgumentError empirical_distribution(τ, threshold(3, s), s, wrong;
+                mode = :exact)
+        end
         # gaps that begin right after the first observation and end at the last:
         # times 1 | gap [2, 4) | 4 5 | gap [6, 7) | 7 ; A = 1 | 3 2 | 5
         ends = QuantizedSeries([1.0, missing, missing, 3.0, 2.0, missing, 5.0], 0)
@@ -565,6 +573,8 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             QuantizedSeries(Int128[1, 2], Int64[1, 2], 0), 0, DeviceSearch())
         @test_throws ArgumentError waiting_times(
             QuantizedSeries(Int64[1, 2], Int128[1, 2], 0), 0, DeviceSearch())
+        @test_throws ArgumentError WT.workspace(DeviceSearch(),
+            QuantizedSeries(Int128[1, 2], Int64[1, 2], 0))
         @test_throws ArgumentError QuantizedSeries(Bool[false, true], Int64[1, 2], 0)
         @test_throws ArgumentError QuantizedSeries(Int64[1, 2], Bool[false, true], 0)
         s = QuantizedSeries([3.0, 3.0], 0)
@@ -927,6 +937,12 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
         @test_throws ArgumentError push!(
             OnlineWaitingTimes([0.1], 1; value_type = Int16,
                 upper_bound = 100.0), 1e5)
+        @test_throws ArgumentError push!(narrow, -1e300)   # beyond the Int64 grid
+        # the bound is compared on the grid: 1.004 rounds onto it, 1.006 above it
+        near = OnlineWaitingTimes([0.3], 2; upper_bound = 1.0, bound_policy = :skip)
+        push!(near, 1.004)
+        push!(near, 1.006)
+        @test near.n_seen == 1 && near.n_above_bound == 1
         @test_throws ArgumentError OnlineWaitingTimes([0.3], 2; bound_policy = :clip)
     end
 

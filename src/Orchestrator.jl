@@ -871,8 +871,8 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
                 try
                     write_index_files(dir, existing, s.digits)
                 catch index_error
-                    @error "index files not written after the session stopped" exception=(
-                        index_error, catch_backtrace())
+                    @error "index files not written after the session stopped" error=sprint(
+                        showerror, index_error, catch_backtrace())
                 end
             end
             rethrow()
