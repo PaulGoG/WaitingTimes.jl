@@ -40,6 +40,12 @@ provenance schema 5, and a guard against reusing a workspace on another series.
   values. A series derived by `declare_gaps` copies its values and needs a
   workspace of its own.
 
+### Added
+
+- `ComparisonResult.kernel_seconds` and `KernelSummary.kernel_seconds`, the time
+  of each compared kernel. `scripts/crosscheck.jl` writes it as `seconds` and the
+  time of the reference kernel as `base_seconds`.
+
 ## [0.7.2] - 2026-11-29
 
 Fixes found in a review of every change since 0.6.1.

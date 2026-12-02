@@ -1124,6 +1124,8 @@ struct ComparisonResult
     skipped::Bool
     "seconds the reference kernel took (0 when skipped)"
     seconds::Float64
+    "seconds the compared kernel took at this threshold (the first threshold includes compilation)"
+    kernel_seconds::Float64
 end
 
 """
@@ -1146,6 +1148,8 @@ struct KernelSummary
     n_skipped::Int
     "seconds of the reference kernel summed over the comparisons"
     seconds::Float64
+    "seconds of the kernel summed over the comparisons"
+    kernel_seconds::Float64
 end
 
 """
@@ -1224,34 +1228,38 @@ function compare_kernels(s::QuantizedSeries{Tv, Tt}, deltas, named, reference,
     n_differing = zeros(Int, n_kernels)
     n_skipped = zeros(Int, n_kernels)
     reference_seconds = zeros(Float64, n_kernels)
+    kernel_seconds = zeros(Float64, n_kernels)
     τ = Vector{Tt}(undef, length(s))
     τ_reference = similar(τ)
     guarded = !(reference isa NaiveSearch)
     for δ in thresholds
         key = format_threshold(δ)
-        waiting_times!(τ, s, δ, last(named[1]); workspace = wss[1])
+        first_seconds = @elapsed waiting_times!(τ, s, δ, last(named[1]); workspace = wss[1])
         work = Float64(scan_work(τ, s; guarded = guarded))
         skipped = work > settings.max_reference_work
         seconds = skipped ? 0.0 :
                   @elapsed waiting_times!(τ_reference, s, δ, reference; workspace = ws_ref)
         for (k, (name, alg)) in enumerate(named)
-            k == 1 || waiting_times!(τ, s, δ, alg; workspace = wss[k])
+            elapsed = k == 1 ? first_seconds :
+                      @elapsed waiting_times!(τ, s, δ, alg; workspace = wss[k])
             n_differences = skipped ? 0 : count(i -> τ_reference[i] != τ[i], eachindex(τ))
             equal = !skipped && n_differences == 0
             push!(results,
-                ComparisonResult(name, key, equal, n_differences, work, skipped, seconds))
+                ComparisonResult(name, key, equal, n_differences, work, skipped, seconds,
+                    elapsed))
             if skipped
                 n_skipped[k] += 1
             else
                 n_checked[k] += 1
                 n_differing[k] += n_differences
                 reference_seconds[k] += seconds
+                kernel_seconds[k] += elapsed
                 all_agree[k] &= equal
             end
         end
     end
     summaries = [KernelSummary(name, all_agree[k], n_checked[k], n_differing[k],
-                     n_skipped[k], reference_seconds[k])
+                     n_skipped[k], reference_seconds[k], kernel_seconds[k])
                  for (k, (name, _)) in enumerate(named)]
     return results, summaries
 end

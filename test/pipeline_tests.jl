@@ -611,6 +611,10 @@ end
         @test all(r -> r.n_differences == 0, report.results)
         @test report.reference_kernel == "naive" &&
               [k.name for k in report.kernels] == ["segment_tree"]
+        # the time of each kernel at each threshold, summed in the kernel summary
+        @test all(r -> r.kernel_seconds > 0, report.results)
+        @test only(report.kernels).kernel_seconds ≈
+              sum(r.kernel_seconds for r in report.results)
         report2 = validate(settings)
         @test report2.all_equal && length(report2.results) == 2
     end

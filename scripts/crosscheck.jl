@@ -12,7 +12,9 @@
 # skipped. With --backend the device kernel also runs on that GPU; the
 # environment must then contain the GPU package. --env selects the
 # environment, the scripts environment by default; test/device holds oneAPI.
-# --out writes one row per kernel and threshold to a CSV file; the summary is
+# --out writes one row per kernel and threshold to a CSV file (`base_seconds` the
+# reference kernel, `seconds` the compared kernel, the first threshold including
+# compilation); the summary is
 # always printed, and any disagreement ends the script with an error.
 function parse_commandline(argv)
     options = Dict{String, Any}("config" => nothing, "every" => 1, "backend" => "none",
@@ -76,14 +78,15 @@ function main(options)
 
     if options["out"] !== nothing
         open(options["out"], "w") do out
-            println(out, "dataset,delta,base,kernel,n,n_differ,equal,skipped,work,seconds")
+            println(out,
+                "dataset,delta,base,kernel,n,n_differ,equal,skipped,work,base_seconds,seconds")
             for r in report.results
                 println(out,
                     join(
                         (prepared.series_slug, r.delta, reference,
                             r.kernel, length(series),
                             r.n_differences, r.equal, r.skipped, r.work,
-                            r.seconds),
+                            r.seconds, r.kernel_seconds),
                         ","))
             end
         end
@@ -98,9 +101,9 @@ function main(options)
     for k in report.kernels
         differing = count(r -> r.kernel == k.name && !r.skipped && !r.equal,
             report.results)
-        @printf("  %-12s checked %5d  skipped %5d  thresholds with differences %3d  differing indices %6d  reference %8.2f s\n",
+        @printf("  %-12s checked %5d  skipped %5d  thresholds with differences %3d  differing indices %6d  reference %8.2f s  kernel %8.2f s\n",
             k.name, k.n_checked, k.n_skipped, differing, k.n_differences,
-            k.seconds)
+            k.seconds, k.kernel_seconds)
     end
     all(k -> k.n_checked > 0, report.kernels) ||
         error("no threshold compared: the scan work of every threshold exceeds [limits] max_reference_work")
