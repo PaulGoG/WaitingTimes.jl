@@ -452,9 +452,9 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             mode = :exact, horizon = 2)
         @test (cut.n_exact, cut.n_gap_crossing, cut.n_right_censored) == (1, 3, 0)
         # sampling step 60: every time unit of the gap [61, 180) may hold the passage,
-        # so the earliest possible values are 61 and 1, within the horizon 90, and both
-        # waits stay gap-crossing (a sampling grid inferred from the observations alone
-        # cannot tell where unobserved samples lie)
+        # and the observations before it span 60 and 0, short of the horizon 90, so
+        # both waits stay gap-crossing (a sampling grid inferred from the observations
+        # alone cannot tell where unobserved samples lie)
         coarse = QuantizedSeries([0.0, 0.0, 5.0], 0; times = [0, 60, 180], cadence = 60)
         @test coarse.gaps == [(61, 180)]
         cut = empirical_distribution(
@@ -467,12 +467,12 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
         @test lower_coarse == [60, 0, 0]
     end
 
-    @testset "Censoring bounds at the start of the gap" begin
+    @testset "Censoring bounds by mode" begin
         E, G, R = WT.CLASS_EXACT, WT.CLASS_GAP_CROSSING, WT.CLASS_RIGHT_CENSORED
         totals(d) = (d.n_exact, d.n_gap_crossing, d.n_right_censored)
 
-        # a declared gap that starts late: the first hidden point is 6, so the lower
-        # bounds are 6 - t_n - 1
+        # a declared gap that starts late: the bounds reach the last observation before
+        # it (t = 2), which holds wherever the declaration starts
         s = declare_gaps(
             QuantizedSeries([0.0, 0.0, 0.0, 5.0, 5.0], 0; times = [0, 1, 2, 10, 11]),
             [(6, 10)])
@@ -480,12 +480,12 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
         @test τ == [10, 9, 8, 0, 0]
         class, lower, upper = classify(τ, s)
         @test class == [G, G, G, R, R]
-        @test lower[1:4] == [5, 4, 3, 1]
+        @test lower[1:4] == [2, 1, 0, 1]
         @test upper[1:3] == [10, 9, 8]
         δ = threshold(5, s)
-        # smallest possible values 6, 5, 4 against the horizon 5
+        # observations before the gap span 2, 1, 0, short of the horizon 5
         @test totals(empirical_distribution(τ, δ, s; mode = :exact, horizon = 5)) ==
-              (0, 2, 2)
+              (0, 3, 1)
         @test totals(empirical_distribution(τ, δ, s; mode = :elapsed, horizon = 5)) ==
               (0, 0, 4)
         # the class vector handed in changes nothing, a wrong one is refused
@@ -499,7 +499,7 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             horizon = 5)
 
         # a gap off the grid of the observed times may still hide a sample: the wait
-        # across it is gap-crossing, lower bound 1 - 0 - 1 = 0
+        # across it is gap-crossing, its bound reaching the observation at t = 0
         s = declare_gaps(QuantizedSeries([0.0, 0.0, 5.0], 0; times = [0, 2, 4]), [(1, 2)])
         τ = waiting_times(s, 5)
         @test τ == [4, 2, 0]
@@ -524,6 +524,16 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
         @test class == [G, G, R] && lower[1:2] == [0, 0] && upper[1:2] == [4, 2]
         @test empirical_distribution(τ, threshold(5, alternate), alternate;
             mode = :exact).n_exact == 0
+        # samples 3 to 5 lost, the declaration starting at 4: a passage at 3 gives T = 3,
+        # inside (lower, upper] = (2, 6]; at the horizon 3 the wait is not known to
+        # exceed it
+        late = declare_gaps(QuantizedSeries([0, 0, 0, 5], [0, 1, 2, 6], 0), [(4, 6)])
+        τ = waiting_times(late, 5)
+        @test τ == [6, 5, 4, 0]
+        class, lower, upper = classify(τ, late)
+        @test class == [G, G, G, R] && lower[1:3] == [2, 1, 0] && upper[1:3] == [6, 5, 4]
+        @test totals(empirical_distribution(τ, threshold(5, late), late; mode = :exact,
+            horizon = 3)) == (0, 3, 0)
 
         # right-censored bounds of the series with two gaps, both conventions
         two = QuantizedSeries(
@@ -535,7 +545,7 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
               ([3, 4, 5, 7, 8, 9], [1, 1, 1, 1, 1, 1])
         @test_throws ArgumentError WT.censoring_counts(class, lower, two, :other)
 
-        # sampling step 10: hidden points 30 and 40
+        # detected gap [21, 50): bounds to the last observation before it, t = 20
         s = QuantizedSeries(zeros(5), 0; times = [0, 10, 20, 50, 60], cadence = 10)
         @test s.gaps == [(21, 50)]
         τ = waiting_times(s, 1)
@@ -545,15 +555,17 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
         @test WT.censoring_counts(class, lower, s, :elapsed) ==
               ([10, 40, 50, 60], [1, 1, 1, 1])
 
-        # brute-force check from the definitions: hidden points enumerated on the
-        # grid t_1 + kΔ, cases 1-3 and the horizon rule applied literally
-        function reference_bounds(τ, times, gaps, Δ, H, mode)
+        # brute-force check from the definitions: every time unit inside a gap may hold
+        # a passage; bounds reach the last observation before the first such unit after
+        # t_n; the :exact horizon censors a gap-crossing wait whose observations before
+        # the gap span the horizon
+        function reference_bounds(τ, times, gaps, H, mode)
             # local: the testset scope holds class, lower and upper, which a closure
             # would otherwise assign
             local N, hidden, class, lower, upper, cut, bounds, support, histogram, after, p,
             smallest
             N = length(times)
-            hidden = [g for g in times[1]:Δ:times[N] if any(a <= g < b for (a, b) in gaps)]
+            hidden = [g for g in times[1]:times[N] if any(a <= g < b for (a, b) in gaps)]
             class = fill(R, N - 1)
             lower = zeros(Int, N - 1)
             upper = zeros(Int, N - 1)
@@ -562,17 +574,18 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             for n in 1:(N - 1)
                 after = filter(>(times[n]), hidden)
                 p = isempty(after) ? nothing : minimum(after)
-                smallest = p === nothing ? nothing : p - times[n]
+                # time spanned by the observations before the first hidden unit
+                smallest = p === nothing ? nothing : maximum(filter(<(p), times)) - times[n]
                 if τ[n] > 0 && (p === nothing || p > times[n] + τ[n])
                     class[n] = E
                     lower[n] = upper[n] = τ[n]
                 elseif τ[n] > 0
                     class[n] = G
-                    lower[n] = p - times[n] - Δ
+                    lower[n] = smallest
                     upper[n] = τ[n]
                 else
                     upper[n] = typemax(Int64)
-                    lower[n] = p === nothing ? times[N] - times[n] : p - times[n] - Δ
+                    lower[n] = p === nothing ? times[N] - times[n] : smallest
                     push!(bounds, mode === :exact ? lower[n] : times[N] - times[n])
                 end
                 if mode === :elapsed
@@ -580,7 +593,7 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
                 elseif class[n] == E
                     cut[n] = τ[n] > H ? R : E
                 elseif class[n] == G
-                    cut[n] = smallest > H ? R : G
+                    cut[n] = smallest >= H ? R : G
                 end
             end
             support = unique(sort(bounds))
@@ -609,13 +622,12 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             isempty(intervals) && continue
             ncases += 1
             s = declare_gaps(QuantizedSeries(Float64.(values), 0; times), intervals)
-            step = 1   # every time unit of a gap may hide a sample
             τ = waiting_times(s, d)
             δ = threshold(d, s)
             class, lower, upper = classify(τ, s)
             for H in 1:3:13, mode in (:exact, :elapsed)
 
-                ref = reference_bounds(τ, times, intervals, step, H, mode)
+                ref = reference_bounds(τ, times, intervals, H, mode)
                 mismatches += class[1:(N - 1)] != ref.class
                 mismatches += lower[1:(N - 1)] != ref.lower
                 mismatches += upper[1:(N - 1)] != ref.upper
@@ -639,7 +651,7 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
                 τ = waiting_times(s, d)
                 class, lower, upper = classify(τ, s)
                 ref = reference_bounds(Int.(τ), Int.(times),
-                    [(Int(a), Int(b)) for (a, b) in gaps], 1, H, mode)
+                    [(Int(a), Int(b)) for (a, b) in gaps], H, mode)
                 @test class[1:(N - 1)] == ref.class
                 @test Int.(lower[1:(N - 1)]) == ref.lower
                 @test all(

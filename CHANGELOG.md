@@ -5,7 +5,7 @@ Keep a Changelog and the project adheres to Semantic Versioning.
 
 ## [Unreleased]
 
-Censoring bounds in the convention of the mode and at the start of the gap,
+Censoring bounds of `:elapsed` collections in the convention of the mode,
 provenance schema 5, and a guard against reusing a workspace on another series.
 
 ### Breaking
@@ -16,17 +16,11 @@ provenance schema 5, and a guard against reusing a workspace on another series.
   the bound before the first gap after the index, the convention of `:exact`
   mode, in both modes, so an estimator for censored data fitted to an
   `:elapsed` collection saw censoring times that were too short wherever a gap
-  followed the index. `generate` refuses to extend a collection of an older
-  schema before it changes anything but its log; such a collection is read as
-  written. Identifiers are unchanged.
-- The lower bound of a gap-crossing or right-censored wait in `classify` is the
-  time from the index to one unit before the first gap after it, every time unit
-  of a gap possibly holding the passage; in `:exact` mode a horizon censors a
-  gap-crossing wait when the start of that gap lies beyond the horizon. For a gap
-  that starts one unit after an observation, as every detected gap does, bounds
-  and classes are those of 0.7. A declared gap that starts later, such as a
-  session closure or a scheduled outage, gives the larger bound of the record it
-  leaves complete; 0.7 measured to the last observation before the gap.
+  followed the index. Partitions, class counts, summaries, dense files and the
+  histograms of `:exact` collections are those of 0.7; only the histograms of
+  `:elapsed` collections over series with gaps change. `generate` refuses to
+  extend a collection of an older schema before it changes anything but its
+  log; such a collection is read as written. Identifiers are unchanged.
 - A kernel refuses, with an `ArgumentError`, a workspace built on another values
   array, and the device kernel one built on another times array; the check is by
   identity and costs nothing. 0.7 compared lengths only, so the workspace of
@@ -48,6 +42,10 @@ provenance schema 5, and a guard against reusing a workspace on another series.
   precedes the last row of the file (2024-11-12 22:00), by
   `retrieved_not_before = 2024-11-12`; the date of the download is not recorded.
 - The README and the Validation page cite the dense crosscheck at version 0.7.2.
+- The `classify` docstring and the Pipeline page state the convention of the
+  bounds: an exact wait is the point `lower = upper = τ`, every other index the
+  interval ``(\mathrm{lower}, \mathrm{upper}]``; the gap-crossing waits of
+  `:exact` mode carry their bounds only in the dense files.
 
 ## [0.7.2] - 2026-11-29
 

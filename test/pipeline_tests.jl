@@ -1348,7 +1348,7 @@ end
 
             exact = load_collection(generate(load_settings(config(:exact))).dir)
             @test exact.mode === :exact
-            # the first hidden point after t_n is 3 for n = 1, 2: bounds 3 - t_n - 1
+            # gap [3, 5): bounds to the last observation before it, t = 2
             ch = WaitingTimes.censoring_histogram(exact, "2.0")
             @test ch.lower == [0, 1, 2, 3] && ch.count == [1, 2, 1, 1]
         end

@@ -56,9 +56,8 @@ support value; in `:exact` mode the distribution holds exact waits only and
 without an observed passage by the bound at which their wait is censored, in
 the convention of the mode: in `:elapsed` mode the elapsed time to the end of
 the record, ``t_N - t_n``; in `:exact` mode the lower bound of
-[`classify`](@ref), the time from ``t_n`` to one unit before the first gap
-after it (every time unit of a gap may hold the passage), and ``t_N - t_n``
-without a later gap. With the class counts it is what an estimator for
+[`classify`](@ref), the elapsed time to the last observation before the first
+gap after ``t_n``, or ``t_N - t_n`` without a later gap. With the class counts it is what an estimator for
 right-censored data needs; the gap-crossing waits of `:exact` mode, censored on
 an interval, carry their bounds only in the dense files. The dense files
 `waiting_times/delta=<δ>` (`[output].store_waiting_times = true`) hold one row

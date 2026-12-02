@@ -308,47 +308,43 @@ end
 $(TYPEDSIGNATURES)
 
 Classify the waiting times `τ` of `s` (sentinel `0` for no observed passage)
-against its gap list. Every time unit of a gap may hold an unobserved sample:
-outside the gaps the record is complete, inside a gap nothing is known. Returns
-`(class, lower, upper)` with `class` one of `CLASS_EXACT`, `CLASS_GAP_CROSSING`,
-`CLASS_RIGHT_CENSORED` and the bounds on the true waiting time ``T``, the first
-passage among observed and unobserved samples. An exact wait, with no gap
-between `t_n` and its observed passage, has ``T`` = `lower` = `upper` = `τ[n]`.
-Otherwise ``T \\in (\\mathrm{lower}, \\mathrm{upper}]``: a gap-crossing wait has
-`upper = τ[n]` and `lower` the time from `t_n` to one unit before the first gap
-after it, so that the earliest possible passage is the start of that gap; a
+against its gap list. Returns `(class, lower, upper)` with `class` one of
+`CLASS_EXACT`, `CLASS_GAP_CROSSING`, `CLASS_RIGHT_CENSORED` and bounds on the
+true waiting time ``T``, the first passage among observed and unobserved
+samples. An exact wait, with no gap between `t_n` and its observed passage, has
+``T`` = `lower` = `upper` = `τ[n]`. Otherwise ``T \\in (\\mathrm{lower},
+\\mathrm{upper}]``: a gap-crossing wait has `upper = τ[n]` and `lower` the
+elapsed time to the last observation before the first gap after `t_n`; a
 right-censored index (no observed passage) has `upper = typemax` and the same
-`lower` when a gap follows `t_n`, `t_N - t_n` without one. These bound the true
-wait including the passages a gap may hide (the `:exact` convention); in
-`:elapsed` mode an index without an observed passage is censored at
-`t_N - t_n` (see [`WaitingTimeDistribution`](@ref)). For a gap that starts one
-unit after an observation, as every detected gap does, `lower` is the time to
-that observation. Index `N` is never a candidate and is reported as
-right-censored with both bounds zero. `class` is a `Vector{UInt8}`; `lower` and
-`upper` are in the time unit of `s`, with the element type of `s.times`.
+`lower` when a gap follows `t_n`, the elapsed time to the end of the record
+without one. The bounds hold whatever a gap hides and wherever a declared gap
+starts. They bound the true wait including the passages a gap may hide (the
+`:exact` convention); in `:elapsed` mode an index without an observed passage
+is censored at ``t_N - t_n`` (see [`WaitingTimeDistribution`](@ref)). Index `N`
+is never a candidate and is reported as right-censored with both bounds zero.
+`class` is a `Vector{UInt8}`; `lower` and `upper` are in the time unit of `s`,
+with the element type of `s.times`.
 """
 function classify(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
     N = length(s)
     length(τ) == N || throw(DimensionMismatch("τ has length $(length(τ)), series has $N"))
-    times = s.times
-    starts = first.(s.gaps)
+    times, gaps = s.times, s.gaps
+    starts = first.(gaps)
     class = Vector{UInt8}(undef, N)
     lower = Vector{Tt}(undef, N)
     upper = Vector{Tt}(undef, N)
     @inbounds for n in 1:(N - 1)
         t_n = times[n]
-        # first gap after t_n; a gap holds no observation, so starting after t_n is
-        # lying after it, and its start a satisfies t_n < a < t_N
-        g = searchsortedfirst(starts, t_n + one(Tt))
+        g = searchsortedfirst(starts, t_n + one(Tt))   # first gap starting after t_n
         has_gap = g <= length(starts)
-        a = has_gap ? starts[g] : zero(Tt)
         if τ[n] == 0
             class[n] = CLASS_RIGHT_CENSORED
-            lower[n] = has_gap ? (a - t_n) - one(Tt) : times[N] - t_n
+            lower[n] = has_gap ? last_observation_before(times, starts[g]) - t_n :
+                       times[N] - t_n
             upper[n] = typemax(Tt)
-        elseif has_gap && a - t_n < τ[n]   # a - t_n lies within the record
+        elseif has_gap && starts[g] < t_n + τ[n]
             class[n] = CLASS_GAP_CROSSING
-            lower[n] = (a - t_n) - one(Tt)
+            lower[n] = last_observation_before(times, starts[g]) - t_n
             upper[n] = τ[n]
         else
             class[n] = CLASS_EXACT
@@ -360,6 +356,12 @@ function classify(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}) where {Tv,
     lower[N] = zero(Tt)
     upper[N] = zero(Tt)
     return class, lower, upper
+end
+
+"time of the last observation strictly before `t`"
+function last_observation_before(times::AbstractVector{Tt}, t::Tt) where {Tt}
+    i = searchsortedfirst(times, t) - 1
+    return times[max(i, 1)]
 end
 
 """
