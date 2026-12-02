@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
-## [Unreleased]
+## [0.8.0] - 2026-12-02
 
 Censoring histograms that form, with the distribution, a right-censored sample
 in either mode (provenance schema 5), and a guard against reusing a workspace on
