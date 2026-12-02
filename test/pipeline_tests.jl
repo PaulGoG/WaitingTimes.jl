@@ -1378,7 +1378,8 @@ end
 
             exact = load_collection(generate(load_settings(config(:exact))).dir)
             @test exact.mode === :exact
-            # gap [3, 5): bounds to the last observation before it, t = 2; at δ = 2
+            # detected gap [3, 5): the stretch before it ends at t = 2, the last
+            # observation, as the bound of classify; at δ = 2
             # every index is right-censored
             ch = WaitingTimes.censoring_histogram(exact, "2.0")
             @test ch.lower == [0, 1, 2, 3] && ch.count == [1, 2, 1, 1]
@@ -1395,6 +1396,45 @@ end
                     @test table.lower == lower
                 end
             end
+        end
+    end
+
+    @testset "Censoring at a declared gap that starts after the last observation" begin
+        mktempdir() do dir
+            # times 0 1 2 10 11, the closure [6, 10) declared, no detection: the stretch
+            # observed before it ends at 5, the last observation is at 2
+            write(joinpath(dir, "x.csv"), "t,value\n0,0\n1,0\n2,0\n10,5\n11,5\n")
+            open(
+                io -> TOML.print(io,
+                    Dict("kind" => "declared", "source" => "schedule",
+                        "intervals" => [[6, 10]])),
+                joinpath(dir, "gaps.toml"),
+                "w")
+            open(joinpath(dir, "late.toml"), "w") do io
+                TOML.print(io,
+                    Dict{String, Any}(
+                        "input" => Dict{String, Any}("path" => "x.csv", "format" => "csv",
+                            "value_column" => "value", "time_column" => "t",
+                            "time_unit" => "second", "epoch_unit" => "second"),
+                        "gaps" => Dict{String, Any}("declared" => "gaps.toml",
+                            "detect" => "none", "mode" => "exact"),
+                        "quantization" => Dict{String, Any}("digits" => 0),
+                        "thresholds" => Dict{String, Any}("mode" => "explicit",
+                            "values" => [5.0]),
+                        "algorithm" => Dict{String, Any}("reference_checks" => 0),
+                        "output" => Dict{String, Any}("root" => "collections",
+                            "format" => "csv", "store_waiting_times" => true)))
+            end
+            c = load_collection(generate(load_settings(joinpath(dir, "late.toml"))).dir)
+            @test load_series(c).gaps == [(6, 10)]
+            # waits 10, 9, 8 cross the closure (censored at 5, 4, 3), t = 10 has no
+            # passage (censored at 11 - 10 = 1)
+            @test WaitingTimes.censoring_histogram(c, "5") ==
+                  (lower = [1, 3, 4, 5], count = [1, 1, 1, 1])
+            table = WaitingTimes.Storage.read_waiting_times(
+                joinpath(c.dir, "waiting_times", "delta=5.csv"))
+            # the dense bounds stay those of classify, to the last observation, t = 2
+            @test table.lower == [2, 1, 0, 1, 0]
         end
     end
 

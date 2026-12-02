@@ -60,13 +60,26 @@ observed passage, censored at the elapsed time to the end of the record,
 ``t_N - t_n``. In `:exact` mode they are the gap-crossing and the right-censored
 indices, censored at the end of the stretch observed before the first gap after
 ``t_n``, one time unit before the gap starts (or at ``t_N - t_n`` without a
-later gap): an exact wait is one that ends within that stretch, and where a gap
-starts does not depend on the wait, given that the record is complete outside
-its gaps, as the classes assume. For a gap that starts one unit after an
-observation, as every detected gap does, this is the lower bound of
-[`classify`](@ref); for a declared gap that starts later, as a market closure
-after the last trade, it is longer, and censoring at the last observation would
-depend on the waits. The dense files
+later gap): an exact wait is one that ends within that stretch, given that the
+record is complete outside its gaps, as the classes assume. For a gap that
+starts one unit after an observation, as every detected gap does, this is the
+lower bound of [`classify`](@ref); for a declared gap that starts later, as a
+market closure after the last trade, it is longer.
+
+The sample is non-informatively censored, as Kaplan–Meier and similar
+estimators require, only when the gaps and the end of the record depend neither
+on the values nor on the times of the observations: on a regular sampling grid
+whose missing samples are unrelated to the values, and for gaps declared from
+schedules or closures with `[gaps].detect = "none"`. It is informative, whatever
+censoring time is chosen from the record, when gaps are detected from the
+spacing of an event-driven record (a detected gap starts one unit after the last
+event, and a declared closure merges into it), at the end of such a record,
+whose last observation is an event, and after pruning that keeps the slot
+(`clip_*` with `splice = false`), whose gaps follow the values. On sessions of
+random arrivals separated by declared closures, a Kaplan–Meier estimate from
+the stored products recovers the survival of the waits with `detect = "none"`
+and falls to 0.39 instead of 0.61 after five steps with cadence detection. The
+bounds of [`classify`](@ref) in the dense files remain valid in every case. The dense files
 `waiting_times/delta=<δ>` (`[output].store_waiting_times = true`) hold one row
 per index (`tau`, `class`, `lower`, `upper`), with the bounds of
 [`classify`](@ref) in either mode: the wait itself for an exact index

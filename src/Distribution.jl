@@ -222,14 +222,22 @@ record, ``t_N - t_n``, whatever the gaps. In `:exact` mode they are the
 gap-crossing and the right-censored indices, censored at the end of the stretch
 observed before the first gap after the index, one time unit before the gap
 starts (or at ``t_N - t_n`` without a later gap): an exact wait is one that ends
-within that stretch, and where a gap starts does not depend on the wait. This
-assumes, as the classes do, that the record is complete outside its gaps. For a
-gap that starts one unit after an observation, as every detected gap does, the
-censoring time is the lower bound of [`classify`](@ref); for a declared gap that
-starts later (a closure of an event-driven record) it is longer, and censoring
-at the last observation instead would depend on the waits. Returns the distinct
-times in increasing order and their counts. Another `mode` is refused with an
-`ArgumentError`.
+within that stretch, given that the record is complete outside its gaps, as the
+classes assume. For a gap that starts one unit after an observation, as every
+detected gap does, the censoring time is the lower bound of [`classify`](@ref);
+for a declared gap that starts later it is longer. The sample is non-informatively
+censored, as Kaplan–Meier and similar estimators require, only when the gaps
+and the end of the record depend neither on the values nor on the times of the
+observations: on a regular sampling grid whose missing samples are unrelated to
+the values, and for gaps declared from schedules or closures without detection
+from the spacing. It is informative, whatever censoring time is chosen from the
+record, when gaps are detected from the spacing of an event-driven record (a
+detected gap starts one unit after the last event, and a declared closure
+merges into it), at the end of such a record, whose last observation is an
+event, and after pruning that keeps the slot (`clip_*` with `splice = false`),
+whose gaps follow the values; the bounds of [`classify`](@ref) remain valid there.
+Returns the distinct times in increasing order and their counts. Another `mode`
+is refused with an `ArgumentError`.
 """
 function censoring_counts(class::AbstractVector{UInt8},
         s::QuantizedSeries{Tv, Tt}, mode::Symbol) where {Tv, Tt}

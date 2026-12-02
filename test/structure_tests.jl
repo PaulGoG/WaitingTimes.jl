@@ -264,8 +264,8 @@ end
         @test sum(WaitingTimes.class_counts(c, 1.0).gap_crossing) > 0
         exact = load_collection(run_pipeline(axis_config(dir, csv, "elapsed"; mode = "exact")).dir)
         @test all(iszero, WaitingTimes.class_counts(exact, "1").gap_crossing)
-        # :exact: the gap-crossing and right-censored indices at the bounds of classify,
-        # before the first gap after the index
+        # :exact: the gap-crossing and right-censored indices at the end of the stretch
+        # before the first gap, which for these detected gaps is the bound of classify
         for δ in ("0", "1", "2")
             s = load_series(exact)
             ch = censoring_histogram(exact, δ)

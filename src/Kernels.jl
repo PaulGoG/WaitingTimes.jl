@@ -168,8 +168,10 @@ Waiting times of every index of `s` at threshold `δ` into `τ` (length `N`),
 in the time unit of `s` and of the element type of `s.times`, with `0` where
 no passage is observed. `workspace` is built on demand for kernels that need
 one; a workspace passed in must be `workspace(alg, s)` of this series, which
-is checked by the identity of the values array (an `ArgumentError` otherwise, a
-`TypeError` from the keyword for a workspace of another element type).
+is checked by the identity of the values array: an `ArgumentError` otherwise,
+or, for the host kernels, a `TypeError` from the keyword when the workspace
+holds another element type; the device kernel also checks the times array and
+always throws an `ArgumentError`.
 """
 function waiting_times!(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}, δ::Threshold,
         alg::NaiveSearch; workspace = nothing) where {Tv, Tt}

@@ -597,6 +597,26 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             @test abs(S - (1 - 0.8^(k + 1)) / (0.2 * (k + 1))) < 5 * S * sqrt(greenwood)
             at_risk -= events + sum(c_counts[c_times .== k])
         end
+        # the documented limitation: with gaps detected from the spacing, each closure
+        # merges into a gap that starts one unit after the last arrival, and the
+        # estimate falls short of the law by far more than its error
+        s_det = declare_gaps(QuantizedSeries(x_ev, 12; times = t_ev, cadence = 4), closures)
+        before = [t_ev[searchsortedlast(t_ev, a - 1)] for (a, _) in closures]
+        @test all(in(first.(s_det.gaps)), before .+ 1)
+        τ_det = waiting_times(s_det, 0)
+        class_det = first(classify(τ_det, s_det))
+        d_det = empirical_distribution(τ_det, threshold(0, s_det), s_det, class_det;
+            mode = :exact)
+        c_times, c_counts = WT.censoring_counts(class_det, s_det, :exact)
+        at_risk = sum(d_det.counts) + sum(c_counts[c_times .>= 1])
+        S, greenwood = 1.0, 0.0
+        for k in 1:5
+            events = sum(d_det.counts[d_det.support .== k])
+            S *= 1 - events / at_risk
+            greenwood += events / (at_risk * (at_risk - events))
+            at_risk -= events + sum(c_counts[c_times .== k])
+        end
+        @test (1 - 0.8^6) / (0.2 * 6) - S > 5 * S * sqrt(greenwood)
 
         # detected gap [21, 50): bounds to the last observation before it, t = 20
         s = QuantizedSeries(zeros(5), 0; times = [0, 10, 20, 50, 60], cadence = 10)
@@ -828,6 +848,19 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
                     Tuple{Tt, Tt}[], String[], String[], s.digits, s.time_unit, s.epoch,
                     s.record)
                 @test retimed.values === s.values
+                # a workspace of another element type: the host kernels refuse it at the
+                # keyword, the device kernel by the identity check
+                wide = eltype(s.values) == Int64 ? Int32 : Int64
+                other_type = QuantizedSeries(wide.(s.values), copy(s.times), s.digits;
+                    time_unit = s.time_unit)
+                @test_throws TypeError waiting_times(
+                    other_type, δ, GuardedSearch(); workspace = ws_guard)
+                @test_throws TypeError waiting_times(
+                    other_type, δ, SegmentTreeSearch(); workspace = ws_tree)
+                @test_throws TypeError waiting_times(
+                    other_type, δ, FenwickSweep(); workspace = ws_fenwick)
+                @test_throws ArgumentError waiting_times(
+                    other_type, δ, DeviceSearch(); workspace = ws_device)
                 @test waiting_times(retimed, δ, GuardedSearch(); workspace = ws_guard) ==
                       2 .* references[2]
                 @test_throws ArgumentError waiting_times(

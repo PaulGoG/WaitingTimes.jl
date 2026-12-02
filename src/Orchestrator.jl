@@ -196,7 +196,7 @@ upper bounds, ``2N\\,\\mathrm{sizeof}(T_t)``; gap starts, 8 bytes per gap),
 `empirical_distribution` (the sorted sample and the support,
 ``2N\\,\\mathrm{sizeof}(T_t)``; counts, probability mass and cumulative
 distribution, ``24N``), `class_columns` (``16N``), `censoring_counts` (the
-censored lower bounds and their distinct values, ``2N\\,\\mathrm{sizeof}(T_t)``;
+censoring times and their distinct values, ``2N\\,\\mathrm{sizeof}(T_t)``;
 their counts, ``8N``) and, when `store_waiting_times` is set, the dense table
 of `tau`, `class`, `lower` and `upper`, ``N (1 + 3\\,\\mathrm{sizeof}(T_t))``,
 about ``25N``.
