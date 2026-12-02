@@ -312,12 +312,13 @@ against its gap list. Returns `(class, lower, upper)` with `class` one of
 `CLASS_EXACT`, `CLASS_GAP_CROSSING`, `CLASS_RIGHT_CENSORED` and bounds on the
 true waiting time ``T``, the first passage among observed and unobserved
 samples. An exact wait, with no gap between `t_n` and its observed passage, has
-``T`` = `lower` = `upper` = `τ[n]`. Otherwise ``T \\in (\\mathrm{lower},
-\\mathrm{upper}]``: a gap-crossing wait has `upper = τ[n]` and `lower` the
-elapsed time to the last observation before the first gap after `t_n`; a
-right-censored index (no observed passage) has `upper = typemax` and the same
-`lower` when a gap follows `t_n`, the elapsed time to the end of the record
-without one. The bounds hold whatever a gap hides and wherever a declared gap
+``T`` = `lower` = `upper` = `τ[n]`. A gap-crossing wait has
+``\\mathrm{lower} < T \\le \\mathrm{upper}`` with `upper = τ[n]` and `lower` the
+elapsed time to the last observation before the first gap after `t_n`. A
+right-censored index (no observed passage) has ``T > \\mathrm{lower}``, with the
+same `lower` when a gap follows `t_n` and the elapsed time to the end of the
+record without one; its `upper` is the sentinel `typemax`, not a bound, as the
+index may have no passage at all. The bounds hold whatever a gap hides and wherever a declared gap
 starts. They bound the true wait including the passages a gap may hide (the
 `:exact` convention); in `:elapsed` mode an index without an observed passage
 is censored at ``t_N - t_n`` (see [`WaitingTimeDistribution`](@ref)). Index `N`

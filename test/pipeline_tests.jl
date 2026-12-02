@@ -617,6 +617,19 @@ end
               sum(r.kernel_seconds for r in report.results)
         report2 = validate(settings)
         @test report2.all_equal && length(report2.results) == 2
+        # thresholds skipped above the work bound: the kernel still runs and its time
+        # enters the sum
+        cfg = TOML.parsefile(joinpath(CONFIGS, "quickstart.toml"))
+        cfg["input"]["path"] = settings.input_path
+        cfg["input"]["dataset"] = ""
+        cfg["limits"]["max_reference_work"] = 1.0
+        tight_path = joinpath(dir, "tight.toml")
+        open(io -> TOML.print(io, cfg), tight_path, "w")
+        tight = load_settings(tight_path; output_dir = dir)
+        skipped = validate(tight; deltas = [0.001, 0.005])
+        @test only(skipped.kernels).n_skipped == 2
+        @test only(skipped.kernels).kernel_seconds ≈
+              sum(r.kernel_seconds for r in skipped.results) > 0
     end
 end
 
@@ -1301,12 +1314,29 @@ end
                     "waitingtimes-provenance/5" => "waitingtimes-provenance/4"))
             listing(root) = sort!([relpath(joinpath(r, f), root)
                                    for (r, ds, fs) in walkdir(root) for f in vcat(ds, fs)])
+            # nothing in the directory changes, the log included; a directory without
+            # sessions/ (as a schema-2 collection) does not gain one
+            rm(joinpath(cdir, "sessions"); recursive = true)
             before = listing(cdir)
             stamp = mtime(joinpath(cdir, "index.toml"))
+            log_size = filesize(joinpath(cdir, "run.log"))
             @test_throws ArgumentError generate(settings)
-            @test listing(cdir) == before
+            @test listing(cdir) == before && !isdir(joinpath(cdir, "sessions"))
             @test mtime(joinpath(cdir, "index.toml")) == stamp
+            @test filesize(joinpath(cdir, "run.log")) == log_size
             @test load_collection(cdir).id == handle.id
+            # a newer schema is refused alike, the message naming both schemas
+            write(meta_path,
+                replace(read(meta_path, String),
+                    "waitingtimes-provenance/4" => "waitingtimes-provenance/6"))
+            err = try
+                generate(settings)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError && occursin("provenance/6", err.msg) &&
+                  occursin("provenance/5", err.msg)
         end
     end
 
@@ -1328,7 +1358,7 @@ end
                                 "values" => [0.5, 2.0]),
                             "algorithm" => Dict{String, Any}("reference_checks" => 0),
                             "output" => Dict{String, Any}("root" => "collections_$mode",
-                                "format" => "csv")))
+                                "format" => "csv", "store_waiting_times" => true)))
                 end
                 return path
             end
@@ -1348,9 +1378,23 @@ end
 
             exact = load_collection(generate(load_settings(config(:exact))).dir)
             @test exact.mode === :exact
-            # gap [3, 5): bounds to the last observation before it, t = 2
+            # gap [3, 5): bounds to the last observation before it, t = 2; at δ = 2
+            # every index is right-censored
             ch = WaitingTimes.censoring_histogram(exact, "2.0")
             @test ch.lower == [0, 1, 2, 3] && ch.count == [1, 2, 1, 1]
+            # at δ = 0.5 waits 5 and 4 cross the gap (bounds 1, 0), the wait at t = 5 is
+            # exact, t = 6 and 7 have no passage (bounds 2, 1): the :exact histogram
+            # holds the gap-crossing and the right-censored indices
+            @test WaitingTimes.censoring_histogram(exact, "0.5") ==
+                  (lower = [0, 1, 2], count = [1, 2, 1])
+            # the dense files carry the bounds of classify in both modes
+            for coll in (c, exact)
+                for (δ, lower) in (("0.5", [1, 0, 1, 2, 1, 0]), ("2.0", [1, 0, 3, 2, 1, 0]))
+                    table = WaitingTimes.Storage.read_waiting_times(
+                        joinpath(coll.dir, "waiting_times", "delta=$δ.csv"))
+                    @test table.lower == lower
+                end
+            end
         end
     end
 

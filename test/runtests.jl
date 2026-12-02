@@ -540,10 +540,63 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             Union{Missing, Float64}[1, 0, 0, missing, 0, 0, 0, missing, missing, 5], 0)
         class, lower, _ = classify(waiting_times(two, 10), two)
         @test lower[1:6] == [2, 1, 0, 2, 1, 0]
-        @test WT.censoring_counts(class, lower, two, :exact) == ([0, 1, 2], [2, 2, 2])
-        @test WT.censoring_counts(class, lower, two, :elapsed) ==
+        @test WT.censoring_counts(class, two, :exact) == ([0, 1, 2], [2, 2, 2])
+        @test WT.censoring_counts(class, two, :elapsed) ==
               ([3, 4, 5, 7, 8, 9], [1, 1, 1, 1, 1, 1])
-        @test_throws ArgumentError WT.censoring_counts(class, lower, two, :other)
+        @test_throws ArgumentError WT.censoring_counts(class, two, :other)
+
+        # in :exact mode the distribution and the histogram form a right-censored
+        # sample: independent continuous values in segments of three split by one
+        # missing sample, δ = 0, record survival S(k) = 1/(k + 1); Kaplan–Meier with
+        # Greenwood errors from the stored products only
+        rng_km = StableRNG(20261202)
+        x_km = reduce(vcat, [[rand(rng_km, 3); missing] for _ in 1:20_000])
+        s_km = QuantizedSeries(Vector{Union{Missing, Float64}}(x_km), 12)
+        τ_km = waiting_times(s_km, 0)
+        class_km, lower_km, _ = classify(τ_km, s_km)
+        d_km = empirical_distribution(τ_km, threshold(0, s_km), s_km, class_km;
+            mode = :exact)
+        c_times, c_counts = WT.censoring_counts(class_km, s_km, :exact)
+        @test sum(c_counts) == d_km.n_gap_crossing + d_km.n_right_censored
+        at_risk = sum(d_km.counts) + sum(c_counts[c_times .>= 1])
+        S, greenwood = 1.0, 0.0
+        for k in 1:2
+            events = sum(d_km.counts[d_km.support .== k])
+            S *= 1 - events / at_risk
+            greenwood += events / (at_risk * (at_risk - events))
+            @test abs(S - 1 / (k + 1)) < 5 * S * sqrt(greenwood)
+            at_risk -= events + sum(c_counts[c_times .== k])
+        end
+        # an event-driven record: sessions of ten time units with an arrival at each
+        # unit with probability 0.2, separated by declared closures of five units;
+        # S(k) = E[1/(M + 1)], M ~ Binomial(k, 0.2), = (1 - 0.8^(k+1)) / (0.2 (k + 1));
+        # censoring at the last arrival before a closure would depend on the waits
+        rng_ev = StableRNG(20261203)
+        t_ev, x_ev = Int[], Float64[]
+        for session in 0:19_999, u in 0:9
+
+            rand(rng_ev) < 0.2 || continue
+            push!(t_ev, 15session + u)
+            push!(x_ev, rand(rng_ev))
+        end
+        closures = [(15session + 10, 15session + 15)
+                    for session in 0:19_998
+                    if t_ev[1] < 15session + 10 && 15session + 15 <= t_ev[end]]
+        s_ev = declare_gaps(QuantizedSeries(x_ev, 12; times = t_ev), closures)
+        τ_ev = waiting_times(s_ev, 0)
+        class_ev = first(classify(τ_ev, s_ev))
+        d_ev = empirical_distribution(τ_ev, threshold(0, s_ev), s_ev, class_ev;
+            mode = :exact)
+        c_times, c_counts = WT.censoring_counts(class_ev, s_ev, :exact)
+        at_risk = sum(d_ev.counts) + sum(c_counts[c_times .>= 1])
+        S, greenwood = 1.0, 0.0
+        for k in 1:9
+            events = sum(d_ev.counts[d_ev.support .== k])
+            S *= 1 - events / at_risk
+            greenwood += events / (at_risk * (at_risk - events))
+            @test abs(S - (1 - 0.8^(k + 1)) / (0.2 * (k + 1))) < 5 * S * sqrt(greenwood)
+            at_risk -= events + sum(c_counts[c_times .== k])
+        end
 
         # detected gap [21, 50): bounds to the last observation before it, t = 20
         s = QuantizedSeries(zeros(5), 0; times = [0, 10, 20, 50, 60], cadence = 10)
@@ -552,7 +605,7 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
         @test τ == zeros(Int, 5)
         class, lower, _ = classify(τ, s)
         @test lower[1:4] == [20, 10, 0, 10]
-        @test WT.censoring_counts(class, lower, s, :elapsed) ==
+        @test WT.censoring_counts(class, s, :elapsed) ==
               ([10, 40, 50, 60], [1, 1, 1, 1])
 
         # brute-force check from the definitions: every time unit inside a gap may hold
@@ -583,10 +636,15 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
                     class[n] = G
                     lower[n] = smallest
                     upper[n] = τ[n]
+                    # :exact leaves it out of the distribution, censored at the end of
+                    # the stretch observed before the gap
+                    mode === :exact && push!(bounds, p - 1 - times[n])
                 else
                     upper[n] = typemax(Int64)
                     lower[n] = p === nothing ? times[N] - times[n] : smallest
-                    push!(bounds, mode === :exact ? lower[n] : times[N] - times[n])
+                    push!(bounds,
+                        mode === :exact && p !== nothing ? p - 1 - times[n] :
+                        times[N] - times[n])
                 end
                 if mode === :elapsed
                     cut[n] = class[n] == R || τ[n] > H ? R : class[n]
@@ -633,7 +691,7 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
                 mismatches += upper[1:(N - 1)] != ref.upper
                 cut = empirical_distribution(τ, δ, s; mode, horizon = H)
                 mismatches += totals(cut) != ref.totals
-                mismatches += WT.censoring_counts(class, lower, s, mode) != ref.histogram
+                mismatches += WT.censoring_counts(class, s, mode) != ref.histogram
             end
         end
         @test ncases > 200
@@ -660,6 +718,8 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
                     1:(N - 1))
                 @test totals(empirical_distribution(τ, threshold(d, s), s; mode,
                     horizon = H)) == ref.totals
+                @test WT.censoring_counts(class, s, mode) ==
+                      (Vector{eltype(times)}(ref.histogram[1]), ref.histogram[2])
             end
         end
     end

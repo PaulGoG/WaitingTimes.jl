@@ -87,14 +87,18 @@ partitions carry none. A collection of schema 2 (WaitingTimes 0.2) is read
 with time axis `elapsed`, gaps of kind `unknown`, and without class counts
 or censoring histograms. A collection of schema 3 (0.3 and 0.4) reads as
 written; schema 4 drops the catalogue and the duplicate observation count
-and records kernels as the configuration spells them. A collection of schema 4
-(0.5 to 0.7) reads as written; its censoring histograms hold the bounds of 0.7
-in both modes, the elapsed time to the last observation before the first gap
-after the index, or to the end of the record. Schema 5 (0.8) stores them in the
-convention of the mode ([Pipeline](pipeline.md)). WaitingTimes 0.8 does not
-extend a collection of an older schema: the session stops before it changes
-anything but its log, and the collection is generated again under another `[output].root`
-or after its directory is moved away.
+and records kernels as the configuration spells them. A collection of schema 3
+or 4 (0.3 to 0.7) reads as written; its censoring histograms hold the
+right-censored indices alone, at the lower bound of [`classify`](@ref), in both
+modes. From schema 5 (0.8) the histogram holds every index the distribution
+leaves out, at its censoring time in the convention of the mode
+([Pipeline](pipeline.md)).
+The identifier names the series and the mode, not the code, so a collection of
+schema 4 and one of schema 5 can share an identifier and differ in their
+histograms: a consumer keys stored results on the identifier and the schema.
+WaitingTimes 0.8 does not extend a collection of another schema: the session
+stops before anything in its directory changes, and the collection is generated
+again under another `[output].root` or after its directory is moved away.
 
 ## Code identity
 

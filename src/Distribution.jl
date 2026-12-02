@@ -19,9 +19,12 @@ possible at every time unit of a gap, as the lower bounds of
 before a declared gap that starts after the last observation, a wait whose
 first possible passage on the sampling grid lies beyond ``H`` stays
 gap-crossing. `n_right_censored` also counts the indices without an observed
-passage, censored at ``t_N - t_n`` in `:elapsed` mode and at the lower bounds of
-[`classify`](@ref) in `:exact` mode; an estimator treats the waits censored by
-the horizon as censored at ``H``.
+passage. Without a horizon the distribution and the histogram of
+[`censoring_counts`](@ref) form a right-censored sample: in `:elapsed` mode the
+indices without an observed passage are censored at ``t_N - t_n``, in `:exact`
+mode the gap-crossing and right-censored ones at the end of the stretch observed
+before their first gap; an estimator treats the waits censored by a horizon as
+censored at ``H``.
 
 $(TYPEDFIELDS)
 """
@@ -211,21 +214,37 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Histogram of the censoring bounds of the right-censored candidate indices
-(`1:N-1`) of `s`, the indices without an observed passage, in the convention of
-`mode`: in `:exact` mode the lower bounds `lower` of [`classify`](@ref), which
-allow for the passages a gap may hide; in `:elapsed` mode the elapsed time to
-the end of the record, ``t_N - t_n``, whatever the gaps. Returns the distinct
-bounds in increasing order and their counts, the information a censored-data
-estimator needs beyond the distribution itself. Another `mode` is refused with
-an `ArgumentError`.
+Histogram of the censoring times of the candidate indices (`1:N-1`) of `s` that
+the distribution of `mode` does not count, so that the distribution and the
+histogram form a right-censored sample. In `:elapsed` mode these are the indices
+without an observed passage, censored at the elapsed time to the end of the
+record, ``t_N - t_n``, whatever the gaps. In `:exact` mode they are the
+gap-crossing and the right-censored indices, censored at the end of the stretch
+observed before the first gap after the index, one time unit before the gap
+starts (or at ``t_N - t_n`` without a later gap): an exact wait is one that ends
+within that stretch, and where a gap starts does not depend on the wait. This
+assumes, as the classes do, that the record is complete outside its gaps. For a
+gap that starts one unit after an observation, as every detected gap does, the
+censoring time is the lower bound of [`classify`](@ref); for a declared gap that
+starts later (a closure of an event-driven record) it is longer, and censoring
+at the last observation instead would depend on the waits. Returns the distinct
+times in increasing order and their counts. Another `mode` is refused with an
+`ArgumentError`.
 """
-function censoring_counts(class::AbstractVector{UInt8}, lower::AbstractVector{Tt},
-        s::QuantizedSeries, mode::Symbol) where {Tt}
+function censoring_counts(class::AbstractVector{UInt8},
+        s::QuantizedSeries{Tv, Tt}, mode::Symbol) where {Tv, Tt}
     times = s.times
+    starts = first.(s.gaps)
     candidates = 1:(length(class) - 1)
+    # end of the stretch observed before the first gap after t_n; the gap starts after
+    # t_n, so the difference is at least zero and within the record
+    function stretch_end(n)
+        g = searchsortedfirst(starts, times[n] + one(Tt))
+        return g <= length(starts) ? (starts[g] - times[n]) - one(Tt) :
+               times[end] - times[n]
+    end
     bounds = if mode === :exact
-        Tt[lower[n] for n in candidates if class[n] == CLASS_RIGHT_CENSORED]
+        Tt[stretch_end(n) for n in candidates if class[n] != CLASS_EXACT]
     elseif mode === :elapsed
         Tt[times[end] - times[n] for n in candidates if class[n] == CLASS_RIGHT_CENSORED]
     else

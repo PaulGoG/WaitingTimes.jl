@@ -52,19 +52,28 @@ data/<collection id>/
 
 In `:elapsed` mode `count_exact + count_gap_crossing = count` at every
 support value; in `:exact` mode the distribution holds exact waits only and
-`count_gap_crossing` is zero. The censoring histogram counts the indices
-without an observed passage by the bound at which their wait is censored, in
-the convention of the mode: in `:elapsed` mode the elapsed time to the end of
-the record, ``t_N - t_n``; in `:exact` mode the lower bound of
-[`classify`](@ref), the elapsed time to the last observation before the first
-gap after ``t_n``, or ``t_N - t_n`` without a later gap. With the class counts it is what an estimator for
-right-censored data needs; the gap-crossing waits of `:exact` mode, censored on
-an interval, carry their bounds only in the dense files. The dense files
+`count_gap_crossing` is zero. The censoring histogram counts the indices the
+distribution leaves out by the time at which their wait is censored, so that
+the partition and the histogram form a right-censored sample for an estimator
+such as Kaplan–Meier. In `:elapsed` mode these are the indices without an
+observed passage, censored at the elapsed time to the end of the record,
+``t_N - t_n``. In `:exact` mode they are the gap-crossing and the right-censored
+indices, censored at the end of the stretch observed before the first gap after
+``t_n``, one time unit before the gap starts (or at ``t_N - t_n`` without a
+later gap): an exact wait is one that ends within that stretch, and where a gap
+starts does not depend on the wait, given that the record is complete outside
+its gaps, as the classes assume. For a gap that starts one unit after an
+observation, as every detected gap does, this is the lower bound of
+[`classify`](@ref); for a declared gap that starts later, as a market closure
+after the last trade, it is longer, and censoring at the last observation would
+depend on the waits. The dense files
 `waiting_times/delta=<δ>` (`[output].store_waiting_times = true`) hold one row
 per index (`tau`, `class`, `lower`, `upper`), with the bounds of
 [`classify`](@ref) in either mode: the wait itself for an exact index
-(`lower = upper = tau`), the interval ``(\mathrm{lower}, \mathrm{upper}]`` for
-the others. They are needed only for statistics of individual indices. At about 25 bytes per index
+(`lower = upper = tau`), ``\mathrm{lower} < T \le \mathrm{upper}`` for a
+gap-crossing one, ``T > \mathrm{lower}`` for a right-censored one, whose `upper`
+is the sentinel `typemax`. They are needed only for statistics of individual
+indices. At about 25 bytes per index
 and threshold in Arrow and 30 to 40 in CSV, a series of 10⁶ points over a
 grid of 1000 thresholds writes some 25 to 40 GB.
 
@@ -90,9 +99,10 @@ files of one threshold are written, leaves those files out of the index; the
 next run computes that threshold again and backs up the files it finds in their
 place. An overwrite session that stops also leaves out the thresholds it has
 not written again yet: their old files stay, and the next run computes them
-and backs the files up. The provenance schema (a collection of an older schema
-is not extended), the identity, the stored series and the memory bound are checked before
-a session writes any file but its log, which records the refusal. `metadata.toml` lists the sessions that
+and backs the files up. A collection of another provenance schema is refused
+before anything in its directory changes; the identity, the stored series and
+the memory bound are checked before a session writes any file but its log,
+which records the refusal. `metadata.toml` lists the sessions that
 completed; an interrupted one is known by its record under `sessions/`, still
 at `status = "running"`, and by the index entries that name it. With reference
 checks enabled the kernel is first compared with the reference kernel on the

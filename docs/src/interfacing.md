@@ -52,7 +52,7 @@ s = load_series(c)                        # the prepared QuantizedSeries, as sto
 c.time_axis                               # :elapsed or :index
 c.n_observed                              # observations of the prepared series
 class_counts(c, "1.0")                    # (support, exact, gap_crossing) per support value
-WaitingTimes.censoring_histogram(c, "1.0")   # (lower, count) of the right-censored indices
+WaitingTimes.censoring_histogram(c, "1.0")   # (lower, count): censoring times of the indices left out
 WaitingTimes.segment_lengths(c)           # runs of observations between gaps
 WaitingTimes.record_length(c)             # grid positions from the first to the last observation
 source_descriptor(c)                      # the producer's descriptor, verbatim, or nothing
@@ -61,10 +61,10 @@ c.metadata["producer"]                    # code identity of WaitingTimes in the
 ```
 
 `class_counts` and `censoring_histogram` return `nothing` for a collection of
-provenance schema 2. From schema 5 the censoring bounds follow the mode of the
-collection, the elapsed time to the end of the record in `:elapsed` mode and the
-lower bound of [`classify`](@ref) in `:exact` mode; schemas 3 and 4 hold the
-latter, in its form of 0.7, in both modes. The segment lengths ``L_s`` give the erosion weight
+provenance schema 2. From schema 5 the histogram and the distribution form a
+right-censored sample in either mode ([Pipeline](pipeline.md)); in a collection
+of schema 3 or 4 the histogram holds the right-censored indices alone, at the
+lower bound of [`classify`](@ref), in both modes. The segment lengths ``L_s`` give the erosion weight
 ``w(k) = \sum_s (L_s - k)_+``, the number of index pairs `k` observations
 apart inside one segment, without the series. `WaitingTimes.describe(s)`
 summarises a series (observations, record length, time span, value

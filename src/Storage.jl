@@ -107,8 +107,9 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Write the histogram of the lower bounds of the right-censored indices
-(columns `lower`, `count`); returns the file's SHA-256.
+Write the censoring histogram, the censoring times of the indices the
+distribution leaves out and their counts (columns `lower`, `count`); returns the
+file's SHA-256.
 """
 function write_censoring(path::AbstractString, lower::AbstractVector,
         count::AbstractVector, format::Symbol;
@@ -478,16 +479,15 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Histogram of the censoring bounds of the right-censored indices at `δ`, the
-indices without an observed passage: `(lower, count)`, the distinct bounds in
-increasing order and their counts. From provenance schema 5 the bounds follow
-the mode of the collection: in `:elapsed` mode the elapsed time from the index
-to the end of the record, in `:exact` mode the lower bound of
-[`classify`](@ref WaitingTimes.classify), which allows for the passages a gap
-may hide. A collection
-of schema 3 or 4 holds the `:exact`-convention bounds of 0.7 in both modes, the
-elapsed time to the last observation before the first gap after the index (or
-to the end of the record). `nothing` for a collection written before the
+Censoring histogram at `δ`: `(lower, count)`, the distinct censoring times in
+increasing order and their counts. From provenance schema 5 it holds every
+candidate index the distribution leaves out, so that the two form a
+right-censored sample: in `:elapsed` mode the indices without an observed
+passage, at the elapsed time to the end of the record; in `:exact` mode the
+gap-crossing and right-censored indices, at the end of the stretch observed
+before their first gap. A collection of schema 3 or 4 holds the right-censored
+indices alone, at the lower bound of [`classify`](@ref WaitingTimes.classify),
+in both modes. `nothing` for a collection written before the
 histograms were recorded (provenance schema 2).
 """
 function censoring_histogram(c::Collection, δ)

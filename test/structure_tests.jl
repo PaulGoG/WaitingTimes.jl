@@ -264,13 +264,14 @@ end
         @test sum(WaitingTimes.class_counts(c, 1.0).gap_crossing) > 0
         exact = load_collection(run_pipeline(axis_config(dir, csv, "elapsed"; mode = "exact")).dir)
         @test all(iszero, WaitingTimes.class_counts(exact, "1").gap_crossing)
-        # :exact bounds: those of classify, before the first gap after the index
+        # :exact: the gap-crossing and right-censored indices at the bounds of classify,
+        # before the first gap after the index
         for δ in ("0", "1", "2")
             s = load_series(exact)
             ch = censoring_histogram(exact, δ)
             class, lower, _ = classify(waiting_times(s, parse_threshold(δ, 0)), s)
             censored = [lower[k]
-                        for k in 1:(length(s) - 1) if class[k] == WT.CLASS_RIGHT_CENSORED]
+                        for k in 1:(length(s) - 1) if class[k] != WT.CLASS_EXACT]
             @test sort(censored) == reduce(vcat, fill.(ch.lower, ch.count))
         end
         # the Fenwick sweep serves the thresholds in one pass and agrees

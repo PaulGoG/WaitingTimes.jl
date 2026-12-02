@@ -66,6 +66,12 @@ struct SearchWorkspace{Tv <: Integer}
     suffix_maximum::Vector{Tv}
 end
 
+"""
+    SearchWorkspace(q::Vector{<:Integer})
+
+Workspace of the guarded scan on the values `q`: the array itself, by which a
+kernel recognises the series, and its suffix maxima.
+"""
 function SearchWorkspace(q::Vector{Tv}) where {Tv <: Integer}
     SearchWorkspace{Tv}(q, suffix_maximum(q))
 end
@@ -93,9 +99,11 @@ Series-level precomputation of `alg` on `s`, reused across thresholds:
 `nothing` for [`NaiveSearch`](@ref) and [`StreamingSearch`](@ref), the suffix
 maxima (`SearchWorkspace`) for [`GuardedSearch`](@ref), a `MaxTree` for
 [`SegmentTreeSearch`](@ref), a `FenwickWorkspace` for [`FenwickSweep`](@ref),
-and the device-resident arrays for [`DeviceSearch`](@ref). A kernel refuses,
-with an `ArgumentError`, a workspace built on another values array (and, for the
-device kernel, another times array). The check is by identity, so a workspace
+and the device-resident arrays for [`DeviceSearch`](@ref). A kernel refuses a
+workspace built on another values array (and, for the device kernel, another
+times array) with an `ArgumentError`; the host kernels throw a `TypeError` from
+their keyword instead when the workspace holds another element type than the
+series. The check is by identity, so a workspace
 stays valid only while that array is not mutated in place, and a series derived
 by [`declare_gaps`](@ref) or another constructor that copies the values holds
 another array, for which the workspace is built again.
@@ -160,7 +168,8 @@ Waiting times of every index of `s` at threshold `δ` into `τ` (length `N`),
 in the time unit of `s` and of the element type of `s.times`, with `0` where
 no passage is observed. `workspace` is built on demand for kernels that need
 one; a workspace passed in must be `workspace(alg, s)` of this series, which
-is checked by the identity of the values array (an `ArgumentError` otherwise).
+is checked by the identity of the values array (an `ArgumentError` otherwise, a
+`TypeError` from the keyword for a workspace of another element type).
 """
 function waiting_times!(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}, δ::Threshold,
         alg::NaiveSearch; workspace = nothing) where {Tv, Tt}

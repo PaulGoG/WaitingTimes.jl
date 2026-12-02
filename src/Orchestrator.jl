@@ -578,7 +578,7 @@ function write_partition!(timer, dir, id, session, δ::Threshold, τ, s::Quantiz
         d = @timeit timer "distribution" empirical_distribution(τ, δ, s, class;
             mode = settings.mode)
         exact, gap_crossing = class_columns(τ, class, d)
-        bounds, bound_counts = censoring_counts(class, lower, s, settings.mode)
+        bounds, bound_counts = censoring_counts(class, s, settings.mode)
     end
     path = partition_path(dir, δ, settings.output_format)
     cens_path = censoring_path(dir, δ, settings.output_format)
@@ -723,9 +723,10 @@ process, or an error while the files of one threshold are written, leaves those
 files out of the index. An overwrite session that stops also leaves out the
 thresholds it has not written again yet; their old files stay in place. The
 next run computes what the index does not list, and backs up a file it finds in
-the place of a partition before writing it. The provenance schema, the identity, the
-stored series and the memory bound are checked before the session writes any file
-but its log; a collection of another schema than `SCHEMA` is not extended. The
+the place of a partition before writing it. A collection of another provenance
+schema than `SCHEMA` is refused before anything in its directory changes; the
+identity, the stored series and the memory bound are checked before the session
+writes any file but its log. The
 session record is written with `status = "running"` before the first threshold
 and rewritten with `status = "completed"` at the end. With
 `[algorithm].reference_checks > 0` the kernel is compared with the reference
@@ -740,6 +741,17 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
     s = p.series
     id = artefact_id("collection", p.series_slug, collection_identity(p, settings))
     dir = joinpath(settings.output_root, id)
+    # a collection of another provenance schema is refused before anything in it changes
+    meta_path = joinpath(dir, "metadata.toml")
+    if isfile(meta_path)
+        schema = get(read_toml(meta_path), "schema", "")
+        schema == SCHEMA || throw(ArgumentError(
+            "directory $dir holds a collection of provenance schema $(repr(schema)); " *
+            "this version extends collections of $SCHEMA only, whose censoring " *
+            "histograms follow the convention of the mode: generate the collection " *
+            "again under another [output].root, or move the directory away",
+        ))
+    end
     mkpath(joinpath(dir, "distributions"))
     mkpath(joinpath(dir, "sessions"))
     git = package_git_state(WaitingTimes.package_root())
@@ -756,17 +768,8 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
     checks = Dict{String, Any}[]
     with_run_logging(joinpath(dir, "run.log"); level = settings.log_level) do
         @info "collection" id dir session series=p.series_id observations=length(s) gaps=length(s.gaps)
-        # schema, identity, series and memory bound are checked before the session writes
-        # anything
-        meta_path = joinpath(dir, "metadata.toml")
+        # identity, series and memory bound are checked before the session writes anything
         meta = isfile(meta_path) ? read_toml(meta_path) : initial_metadata(id, p, settings)
-        schema = get(meta, "schema", "")
-        schema == SCHEMA || throw(ArgumentError(
-            "directory $dir holds a collection of provenance schema $(repr(schema)), " *
-            "whose censoring histograms follow the bounds before 0.8.0; this version " *
-            "extends collections of $SCHEMA only: generate the collection again under " *
-            "another [output].root, or move the directory away",
-        ))
         toml_ready(meta["identity"]) == toml_ready(collection_identity(p, settings)) ||
             throw(ArgumentError(
                 "directory $dir holds a collection with a different identity",
@@ -1148,7 +1151,7 @@ struct KernelSummary
     n_skipped::Int
     "seconds of the reference kernel summed over the comparisons"
     seconds::Float64
-    "seconds of the kernel summed over the comparisons"
+    "seconds of the kernel summed over every threshold, compared or skipped"
     kernel_seconds::Float64
 end
 
@@ -1247,13 +1250,13 @@ function compare_kernels(s::QuantizedSeries{Tv, Tt}, deltas, named, reference,
             push!(results,
                 ComparisonResult(name, key, equal, n_differences, work, skipped, seconds,
                     elapsed))
+            kernel_seconds[k] += elapsed
             if skipped
                 n_skipped[k] += 1
             else
                 n_checked[k] += 1
                 n_differing[k] += n_differences
                 reference_seconds[k] += seconds
-                kernel_seconds[k] += elapsed
                 all_agree[k] &= equal
             end
         end

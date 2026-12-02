@@ -5,49 +5,64 @@ Keep a Changelog and the project adheres to Semantic Versioning.
 
 ## [Unreleased]
 
-Censoring bounds of `:elapsed` collections in the convention of the mode,
-provenance schema 5, and a guard against reusing a workspace on another series.
+Censoring histograms that form, with the distribution, a right-censored sample
+in either mode (provenance schema 5), and a guard against reusing a workspace on
+another series. Every entry under Changed is breaking.
 
-### Breaking
+### Changed
 
-- Provenance schema 5 (`waitingtimes-provenance/5`). The censoring histogram of
-  an `:elapsed` collection holds the elapsed time to the end of the record,
-  ``t_N - t_n``, for every index without an observed passage. Schema 4 stored
-  the bound before the first gap after the index, the convention of `:exact`
-  mode, in both modes, so an estimator for censored data fitted to an
-  `:elapsed` collection saw censoring times that were too short wherever a gap
-  followed the index. Partitions, class counts, summaries, dense files and the
-  histograms of `:exact` collections are those of 0.7; only the histograms of
-  `:elapsed` collections over series with gaps change. `generate` refuses to
-  extend a collection of an older schema before it changes anything but its
-  log; such a collection is read as written. Identifiers are unchanged.
-- A kernel refuses, with an `ArgumentError`, a workspace built on another values
-  array, and the device kernel one built on another times array; the check is by
-  identity and costs nothing. 0.7 compared lengths only, so the workspace of
-  another series of the same length gave wrong waiting times. The workspaces of
-  the guarded scan (`SearchWorkspace`), the segment tree, the Fenwick sweep and
-  the device kernel hold these arrays; `SearchWorkspace(q)` builds one from the
-  values. A series derived by `declare_gaps` copies its values and needs a
-  workspace of its own.
+- Provenance schema 5 (`waitingtimes-provenance/5`). The censoring histogram
+  holds every candidate index the distribution leaves out, at the time at which
+  its wait is censored, so that a Kaplan–Meier or another right-censored
+  estimator runs on the partition and the histogram alone. In `:elapsed` mode
+  these are the indices without an observed passage, at the elapsed time to the
+  end of the record, `t_N - t_n`; 0.7.2 stored the time to the last observation
+  before the first gap after the index, too short wherever a gap followed it. In
+  `:exact` mode they are the gap-crossing and the right-censored indices, at the
+  end of the stretch observed before the first gap, one time unit before the gap
+  starts; 0.7.2 stored the right-censored ones alone, at the last observation
+  before the gap. Leaving out the gap-crossing waits made the survival estimate
+  fall short (on independent values split by gaps, 0.15 instead of 0.5 after one
+  step), and censoring at the last observation depends on the waits when a
+  declared gap starts after it, as a closure does on an event-driven record
+  (0.39 instead of 0.61 after five steps on sessions of random arrivals). Partitions, class counts, summaries and dense files are those of
+  0.7.2; only the censoring histograms of series with gaps change.
+  Identifiers are unchanged, so a consumer keys stored results on the
+  identifier and the schema. `generate` refuses to extend a collection of
+  another schema before anything in its directory changes; such a collection is
+  read as written.
+- A kernel refuses a workspace built on another values array, and the device
+  kernel one built on another times array: with an `ArgumentError` (0.7.2 threw
+  a `DimensionMismatch` for another length and accepted another series of the
+  same length, giving wrong waiting times), or with a `TypeError` when the
+  workspace holds another element type. The check compares the arrays by
+  identity, in O(1). The workspaces of the guarded scan (`SearchWorkspace`), the
+  segment tree, the Fenwick sweep and the device kernel hold these arrays, which
+  changes their constructors; a series derived by `declare_gaps` copies its
+  values and needs a workspace of its own.
+- `ComparisonResult` and `KernelSummary` gain the field `kernel_seconds`, which
+  changes their positional constructors.
 
 ### Added
 
-- `ComparisonResult.kernel_seconds` and `KernelSummary.kernel_seconds`, the time
-  of each compared kernel. `scripts/crosscheck.jl` writes it in the new column
-  `kernel_seconds`; `seconds` stays the time of the reference kernel.
+- `kernel_seconds`: the time of each compared kernel at each threshold, and its
+  sum over every threshold in the kernel summary. `scripts/crosscheck.jl` writes
+  it in the new column `kernel_seconds`; `seconds` stays the time of the
+  reference kernel.
+- `SearchWorkspace(q)` builds the workspace of the guarded scan on the values `q`.
 
-### Changed
+### Fixed
 
 - The Geisenheim dataset descriptor replaces `retrieved = 2024-11-08`, which
   precedes the last row of the file (2024-11-12 22:00), by
   `retrieved_not_before = 2024-11-12`; the date of the download is not recorded.
-- The examples run against DeepSpaceTelemetry 3.5.0 and MarketTickStreamer 2.4.0,
-  pinned by commit; their collection contract asserts schema 5.
+- The `classify` docstring and the Pipeline page state what the bounds mean: an
+  exact wait is the point `lower = upper = τ`, a gap-crossing wait lies in
+  (`lower`, `upper`], and a right-censored index exceeds `lower`, its `upper`
+  being the sentinel `typemax`.
+- The examples run against DeepSpaceTelemetry 3.5.0 and MarketTickStreamer
+  2.4.0, pinned by commit; their collection contract asserts schema 5.
 - The README and the Validation page cite the dense crosscheck at version 0.7.2.
-- The `classify` docstring and the Pipeline page state the convention of the
-  bounds: an exact wait is the point `lower = upper = τ`, every other index the
-  interval ``(\mathrm{lower}, \mathrm{upper}]``; the gap-crossing waits of
-  `:exact` mode carry their bounds only in the dense files.
 
 ## [0.7.2] - 2026-11-29
 
