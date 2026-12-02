@@ -12,9 +12,9 @@
 # skipped. With --backend the device kernel also runs on that GPU; the
 # environment must then contain the GPU package. --env selects the
 # environment, the scripts environment by default; test/device holds oneAPI.
-# --out writes one row per kernel and threshold to a CSV file (`base_seconds` the
-# reference kernel, `seconds` the compared kernel, the first threshold including
-# compilation); the summary is
+# --out writes one row per kernel and threshold to a CSV file (`seconds` the
+# reference kernel, `kernel_seconds` the compared kernel, the first threshold
+# including compilation); the summary is
 # always printed, and any disagreement ends the script with an error.
 function parse_commandline(argv)
     options = Dict{String, Any}("config" => nothing, "every" => 1, "backend" => "none",
@@ -79,7 +79,7 @@ function main(options)
     if options["out"] !== nothing
         open(options["out"], "w") do out
             println(out,
-                "dataset,delta,base,kernel,n,n_differ,equal,skipped,work,base_seconds,seconds")
+                "dataset,delta,base,kernel,n,n_differ,equal,skipped,work,seconds,kernel_seconds")
             for r in report.results
                 println(out,
                     join(

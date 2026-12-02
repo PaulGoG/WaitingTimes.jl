@@ -305,75 +305,50 @@ function segment_table(s::QuantizedSeries)
 end
 
 """
-first grid point of each gap that hides one: for every gap `[a, b)` of `s`, the first point
-`p` of the sampling grid `t_1 + Δℤ` (`Δ = sampling_step(s)`) with `a ≤ p`, kept when `p < b`.
-Returns `(starts, firsts)`, the start `a` and the point `p` of every gap that hides a grid
-point, both increasing.
-"""
-function hidden_starts(s::QuantizedSeries{Tv, Tt}, Δ::Tt = sampling_step(s)) where {Tv, Tt}
-    starts = Tt[]
-    firsts = Tt[]
-    isempty(s.gaps) && return starts, firsts
-    t₁ = first(s.times)
-    for (a, b) in s.gaps
-        # a - t₁ and b - a lie within the record, which fits Tt
-        r = (a - t₁) % Δ
-        inc = r == 0 ? zero(Tt) : Δ - r
-        if inc < b - a
-            push!(starts, a)
-            push!(firsts, a + inc)   # below b ≤ t_N, so it cannot overflow
-        end
-    end
-    return starts, firsts
-end
-
-"""
 $(TYPEDSIGNATURES)
 
 Classify the waiting times `τ` of `s` (sentinel `0` for no observed passage)
-against its gap list. Unobserved samples are taken to lie on the sampling grid
-``t_1 + \\Delta\\mathbb{Z}``, ``\\Delta`` the [`sampling_step`](@ref): a gap
-hides the grid points it contains, and a gap that holds no grid point hides
-nothing and does not qualify a wait. Returns `(class, lower, upper)` with
-`class` one of `CLASS_EXACT`, `CLASS_GAP_CROSSING`, `CLASS_RIGHT_CENSORED` and
-bounds on the true waiting time ``T \\in (\\mathrm{lower}, \\mathrm{upper}]``:
-the wait exceeds `lower`, and on the grid its earliest possible value is
-`lower + Δ`. A wait is gap-crossing when a grid point hidden by a gap lies
-between `t_n` and its observed passage; its lower bound is the first hidden
-grid point after `t_n`, minus `t_n`, minus `Δ`, and its upper bound `τ[n]`. For
-an exact wait both bounds equal `τ[n]`. A right-censored index (no observed
-passage) has the upper bound `typemax` and the lower bound of a gap-crossing
-wait when a gap hiding a grid point follows `t_n`, `t_N - t_n` without one.
-These bound the true wait including the passages a gap may hide (the `:exact`
-convention); in `:elapsed` mode an index without an observed passage is
-censored at `t_N - t_n` (see [`WaitingTimeDistribution`](@ref)). Index `N` is
-never a candidate and is reported as right-censored with both bounds zero.
-`class` is a `Vector{UInt8}`; `lower` and `upper` are in the time unit of `s`,
-with the element type of `s.times`.
+against its gap list. Every time unit of a gap may hold an unobserved sample:
+outside the gaps the record is complete, inside a gap nothing is known. Returns
+`(class, lower, upper)` with `class` one of `CLASS_EXACT`, `CLASS_GAP_CROSSING`,
+`CLASS_RIGHT_CENSORED` and the bounds on the true waiting time ``T``, the first
+passage among observed and unobserved samples. An exact wait, with no gap
+between `t_n` and its observed passage, has ``T`` = `lower` = `upper` = `τ[n]`.
+Otherwise ``T \\in (\\mathrm{lower}, \\mathrm{upper}]``: a gap-crossing wait has
+`upper = τ[n]` and `lower` the time from `t_n` to one unit before the first gap
+after it, so that the earliest possible passage is the start of that gap; a
+right-censored index (no observed passage) has `upper = typemax` and the same
+`lower` when a gap follows `t_n`, `t_N - t_n` without one. These bound the true
+wait including the passages a gap may hide (the `:exact` convention); in
+`:elapsed` mode an index without an observed passage is censored at
+`t_N - t_n` (see [`WaitingTimeDistribution`](@ref)). For a gap that starts one
+unit after an observation, as every detected gap does, `lower` is the time to
+that observation. Index `N` is never a candidate and is reported as
+right-censored with both bounds zero. `class` is a `Vector{UInt8}`; `lower` and
+`upper` are in the time unit of `s`, with the element type of `s.times`.
 """
 function classify(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
     N = length(s)
     length(τ) == N || throw(DimensionMismatch("τ has length $(length(τ)), series has $N"))
     times = s.times
-    Δ = sampling_step(s)
-    starts, firsts = hidden_starts(s, Δ)
+    starts = first.(s.gaps)
     class = Vector{UInt8}(undef, N)
     lower = Vector{Tt}(undef, N)
     upper = Vector{Tt}(undef, N)
     @inbounds for n in 1:(N - 1)
         t_n = times[n]
-        # first gap after t_n that hides a grid point; a gap holds no observation, so
-        # starting after t_n is lying after it
+        # first gap after t_n; a gap holds no observation, so starting after t_n is
+        # lying after it, and its start a satisfies t_n < a < t_N
         g = searchsortedfirst(starts, t_n + one(Tt))
         has_gap = g <= length(starts)
-        p = has_gap ? firsts[g] : zero(Tt)
+        a = has_gap ? starts[g] : zero(Tt)
         if τ[n] == 0
             class[n] = CLASS_RIGHT_CENSORED
-            lower[n] = has_gap ? (p - t_n) - Δ : times[N] - t_n
+            lower[n] = has_gap ? (a - t_n) - one(Tt) : times[N] - t_n
             upper[n] = typemax(Tt)
-        elseif has_gap && p - t_n < τ[n]   # p - t_n lies within the record
+        elseif has_gap && a - t_n < τ[n]   # a - t_n lies within the record
             class[n] = CLASS_GAP_CROSSING
-            lower[n] = (p - t_n) - Δ
+            lower[n] = (a - t_n) - one(Tt)
             upper[n] = τ[n]
         else
             class[n] = CLASS_EXACT

@@ -1,7 +1,7 @@
 slug = "geisenheim-wind_speed"
 source = "Meteostat, station 10628 (Geisenheim), hourly bulk export"
 url = "https://meteostat.net/en/station/10628"
-retrieved = 2024-11-12   # earliest date consistent with the last row (2024-11-12 22:00)
+retrieved_not_before = 2024-11-12   # date of the last row; the download date is not recorded
 license = "CC BY-NC 4.0 (Meteostat), underlying data DWD"
 citation = "Gogîță et al., J. Phys. Complex. 7 (2026) 035007"
 quantity = "wind speed"

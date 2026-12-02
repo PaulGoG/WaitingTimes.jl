@@ -92,8 +92,8 @@ and records kernels as the configuration spells them. A collection of schema 4
 in both modes, the elapsed time to the last observation before the first gap
 after the index, or to the end of the record. Schema 5 (0.8) stores them in the
 convention of the mode ([Pipeline](pipeline.md)). WaitingTimes 0.8 does not
-extend a collection of an older schema: the session stops before it writes
-anything, and the collection is generated again under another `[output].root`
+extend a collection of an older schema: the session stops before it changes
+anything but its log, and the collection is generated again under another `[output].root`
 or after its directory is moved away.
 
 ## Code identity

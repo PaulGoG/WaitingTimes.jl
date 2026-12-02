@@ -56,14 +56,16 @@ support value; in `:exact` mode the distribution holds exact waits only and
 without an observed passage by the bound at which their wait is censored, in
 the convention of the mode: in `:elapsed` mode the elapsed time to the end of
 the record, ``t_N - t_n``; in `:exact` mode the lower bound of
-[`classify`](@ref), which takes unobserved samples to lie on the sampling grid
-``t_1 + \Delta\mathbb{Z}``: before a gap that hides a grid point, the first
-hidden grid point after ``t_n``, minus ``t_n``, minus ``\Delta``, and
-``t_N - t_n`` otherwise. With the class counts it is what an estimator for
-censored data needs. The dense files `waiting_times/delta=<δ>`
-(`[output].store_waiting_times = true`) hold one row per index (`tau`, `class`,
-`lower`, `upper`), with the bounds of [`classify`](@ref) in either mode, and are
-needed only for statistics of individual indices. At about 25 bytes per index
+[`classify`](@ref), the time from ``t_n`` to one unit before the first gap
+after it (every time unit of a gap may hold the passage), and ``t_N - t_n``
+without a later gap. With the class counts it is what an estimator for
+right-censored data needs; the gap-crossing waits of `:exact` mode, censored on
+an interval, carry their bounds only in the dense files. The dense files
+`waiting_times/delta=<δ>` (`[output].store_waiting_times = true`) hold one row
+per index (`tau`, `class`, `lower`, `upper`), with the bounds of
+[`classify`](@ref) in either mode: the wait itself for an exact index
+(`lower = upper = tau`), the interval ``(\mathrm{lower}, \mathrm{upper}]`` for
+the others. They are needed only for statistics of individual indices. At about 25 bytes per index
 and threshold in Arrow and 30 to 40 in CSV, a series of 10⁶ points over a
 grid of 1000 thresholds writes some 25 to 40 GB.
 

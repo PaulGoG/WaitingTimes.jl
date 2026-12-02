@@ -483,8 +483,8 @@ indices without an observed passage: `(lower, count)`, the distinct bounds in
 increasing order and their counts. From provenance schema 5 the bounds follow
 the mode of the collection: in `:elapsed` mode the elapsed time from the index
 to the end of the record, in `:exact` mode the lower bound of
-[`classify`](@ref WaitingTimes.classify), which allows for the grid points a gap
-hides. A collection
+[`classify`](@ref WaitingTimes.classify), which allows for the passages a gap
+may hide. A collection
 of schema 3 or 4 holds the `:exact`-convention bounds of 0.7 in both modes, the
 elapsed time to the last observation before the first gap after the index (or
 to the end of the record). `nothing` for a collection written before the

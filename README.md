@@ -133,7 +133,7 @@ push!(est, t_ns, price)                        # one sample; snapshot(est) gives
 | Device kernel (KernelAbstractions extension) | CPU backend in the test suite; oneAPI on an Intel Arc GPU through the opt-in tests in `test/device/`; the CUDA, AMDGPU and Metal backends have not been run on a device |
 | Gaps, classification, empirical distribution | in the test suite; the EUR-USD files of the 2024 generator are reproduced exactly |
 | Online estimator (`OnlineWaitingTimes`) | equal to the batch result on every prefix of a record; memory bounded by a horizon |
-| Pipeline: configuration, preprocessing, automatic `digits`, storage, provenance, resume | quickstart end to end in the tests; the published treatment of the Trieste series reproduces the files of the 2024 generator on the first two years of the record; writes provenance schema 4 and reads schemas 2 and 3 |
+| Pipeline: configuration, preprocessing, automatic `digits`, storage, provenance, resume | quickstart end to end in the tests; the published treatment of the Trieste series reproduces the files of the 2024 generator on the first two years of the record; writes provenance schema 5 and reads schemas 2 to 4 |
 | Consumers of MarketTickStreamer.jl and DeepSpaceTelemetry.jl | `examples/`, run in CI against the pinned producer versions |
 | Distributions.jl, CairoMakie and UnicodePlots extensions | in the test suite |
 
