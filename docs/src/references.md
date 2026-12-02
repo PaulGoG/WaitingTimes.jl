@@ -21,6 +21,11 @@ the right, the all-nearest-larger-values problem [Berkman1993](@cite), found
 with a monotone stack; `StreamingSearch` generalises the stack to
 ``\delta > 0`` with a priority queue.
 
+The censoring histograms ([Pipeline](pipeline.md)) are the censored part of a
+right-censored sample for the product-limit estimator [KaplanMeier1958](@cite),
+whose requirement of censoring independent of the waits, and Greenwood's
+variance used in the tests, follow [KalbfleischPrentice2002](@citet).
+
 The automatic choice of `digits` rests on what rounding to a grid does to a
 distribution [Widrow1996, Sheppard1897](@cite) and on the grid step measured
 against the dispersion of the quantity [Cousineau2020](@cite).

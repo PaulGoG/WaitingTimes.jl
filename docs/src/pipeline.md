@@ -66,20 +66,29 @@ starts one unit after an observation, as every detected gap does, this is the
 lower bound of [`classify`](@ref); for a declared gap that starts later, as a
 market closure after the last trade, it is longer.
 
-The sample is non-informatively censored, as Kaplan–Meier and similar
-estimators require, only when the gaps and the end of the record depend neither
-on the values nor on the times of the observations: on a regular sampling grid
-whose missing samples are unrelated to the values, and for gaps declared from
-schedules or closures with `[gaps].detect = "none"`. It is informative, whatever
-censoring time is chosen from the record, when gaps are detected from the
-spacing of an event-driven record (a detected gap starts one unit after the last
-event, and a declared closure merges into it), at the end of such a record,
-whose last observation is an event, and after pruning that keeps the slot
-(`clip_*` with `splice = false`), whose gaps follow the values. On sessions of
-random arrivals separated by declared closures, a Kaplan–Meier estimate from
-the stored products recovers the survival of the waits with `detect = "none"`
-and falls to 0.39 instead of 0.61 after five steps with cadence detection. The
-bounds of [`classify`](@ref) in the dense files remain valid in every case. The dense files
+Kaplan–Meier and similar estimators require the censoring time of an index to
+be independent of its wait [KaplanMeier1958, KalbfleischPrentice2002](@cite).
+In `:elapsed` mode the censoring time is ``t_N - t_n`` whatever the gaps, so
+only the end of the record matters: it is independent of the waits on a
+regular sampling grid, and not on an event-driven record, whose last
+observation is an event. In `:exact` mode the gaps matter as well, and the
+censoring is independent of the waits when the gaps and the end of the record
+depend neither on the values nor on the times of the observations, and the law
+of the wait is the same at every position of an index relative to the gaps:
+on a stationary record sampled on a regular grid whose missing samples are
+unrelated to the values, or with gaps declared from schedules or closures and
+`[gaps].detect = "none"`. It is not when gaps are detected from the spacing of
+an event-driven record (a detected gap starts one unit after the last event,
+and a declared closure merges into it), at the end of such a record, after
+pruning that keeps the slot (`clip_*` with `splice = false`), whose gaps follow
+the values, or when the waits change with the position relative to a schedule
+of gaps, as under an intraday or diurnal profile; no censoring time computed
+from the record removes the dependence. On sessions of ten time units of random
+arrivals separated by declared closures of fifteen, a Kaplan–Meier estimate
+from the stored products recovers the survival of the waits with
+`detect = "none"` and falls to 0.39 instead of 0.61 after five steps with a
+cadence of ten units, which detects the closures alone. The bounds of
+[`classify`](@ref) in the dense files remain valid in every case. The dense files
 `waiting_times/delta=<δ>` (`[output].store_waiting_times = true`) hold one row
 per index (`tau`, `class`, `lower`, `upper`), with the bounds of
 [`classify`](@ref) in either mode: the wait itself for an exact index

@@ -225,17 +225,15 @@ starts (or at ``t_N - t_n`` without a later gap): an exact wait is one that ends
 within that stretch, given that the record is complete outside its gaps, as the
 classes assume. For a gap that starts one unit after an observation, as every
 detected gap does, the censoring time is the lower bound of [`classify`](@ref);
-for a declared gap that starts later it is longer. The sample is non-informatively
-censored, as Kaplan–Meier and similar estimators require, only when the gaps
-and the end of the record depend neither on the values nor on the times of the
-observations: on a regular sampling grid whose missing samples are unrelated to
-the values, and for gaps declared from schedules or closures without detection
-from the spacing. It is informative, whatever censoring time is chosen from the
-record, when gaps are detected from the spacing of an event-driven record (a
-detected gap starts one unit after the last event, and a declared closure
-merges into it), at the end of such a record, whose last observation is an
-event, and after pruning that keeps the slot (`clip_*` with `splice = false`),
-whose gaps follow the values; the bounds of [`classify`](@ref) remain valid there.
+for a declared gap that starts later it is longer. A Kaplan–Meier estimate needs
+censoring times independent of the waits: in `:elapsed` mode on a regular
+sampling grid (the end of an event-driven record is an event); in `:exact` mode
+when, in addition, the gaps depend neither on the values nor on the times of the
+observations and the law of the wait does not change with the position of the
+index relative to the gaps. Gaps detected from the spacing of an event-driven
+record, pruning that keeps the slot and a wait law that follows a schedule of
+gaps break it, whatever censoring time is computed from the record; the bounds
+of [`classify`](@ref) remain valid there (Pipeline page).
 Returns the distinct times in increasing order and their counts. Another `mode`
 is refused with an `ArgumentError`.
 """

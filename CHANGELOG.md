@@ -26,13 +26,16 @@ another series. Every entry under Changed is breaking.
   step), and censoring at the last observation depends on the waits when a
   declared gap starts after it, as a closure does on an event-driven record
   (0.39 instead of 0.61 after five steps on sessions of random arrivals). Partitions, class counts, summaries and dense files are those of
-  0.7.2; only the censoring histograms of series with gaps change. The sample is
-  non-informatively censored only when the gaps and the end of the record depend
-  neither on the values nor on the arrival times (regular sampling with missing
-  samples unrelated to the values, gaps declared without detection); on
-  event-driven records with detected gaps, at the end of such records, and after
-  pruning that keeps the slot it is not, whatever censoring time is chosen from
-  the record (Pipeline page).
+  0.7.2; only the censoring histograms of series with gaps change. The censoring
+  is independent of the waits, as a Kaplan–Meier estimate needs, only under the
+  conditions the Pipeline page states: in `:elapsed` mode on a regular sampling
+  grid; in `:exact` mode when, in addition, the gaps depend neither on the values
+  nor on the times of the observations (missing samples unrelated to the values,
+  gaps declared from schedules or closures without detection) and the law of the
+  wait is the same at every position relative to the gaps. Gaps detected on an
+  event-driven record, the end of such a record, pruning that keeps the slot and
+  waits that follow a schedule of gaps break it, whatever censoring time is
+  chosen from the record.
   Identifiers are unchanged, so a consumer keys stored results on the
   identifier and the schema. `generate` refuses to extend a collection of
   another schema before anything in its directory changes; such a collection is

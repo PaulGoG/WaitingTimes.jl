@@ -120,7 +120,7 @@ identity of the producer beside the version.
 | Collection | From the session |
 |---|---|
 | series | the price-forming prints, time in nanoseconds since the UNIX epoch, at the venue's resolution (`timestamp_unit` of the sidecar: nanoseconds on the SIP, microseconds on Binance) |
-| gaps | the exchange closures between regular sessions, kind `session`, from the venue's calendar (`provider_spec`: time zone, regular session; `session_days`); a threshold on the spacing finds the same closures |
+| gaps | the exchange closures between regular sessions, kind `session`, from the venue's calendar (`provider_spec`: time zone, regular session; `session_days`); a threshold on the spacing finds the same closures but starts each one one unit after the last trade, which makes the `:exact` censoring depend on the waits ([Pipeline](pipeline.md)): with `mode = "exact"`, declare the closures and set `detect = "none"` |
 | `time_axis = "elapsed"` | exchange time at the stream's resolution |
 | `time_axis = "index"` | the trade count; closures close |
 | source | the session sidecar |
