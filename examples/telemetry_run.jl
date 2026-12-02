@@ -202,7 +202,7 @@ end
 # to the last delivered sample, the rows of the holes as missing values, so the
 # index axis is the payload row (counted from the first delivered row) and the
 # declared holes stay gaps, of kind "gap", on both. The collection contract
-# (provenance schema 4, source summary, gap kinds, record structure, per-class
+# (provenance schema 5, source summary, gap kinds, record structure, per-class
 # partitions) is asserted, so that a change of the producer that breaks it
 # fails here.
 "assert one clause of the collection contract, naming it when it fails"
@@ -253,7 +253,7 @@ mktempdir() do dir
 
     descriptor = TOML.parsefile(descriptor_path)
     for c in (ce, ci)
-        contract(c.metadata["schema"] == "waitingtimes-provenance/4", "schema 4")
+        contract(c.metadata["schema"] == "waitingtimes-provenance/5", "schema 5")
         contract(read(joinpath(c.dir, "source.toml")) == read(descriptor_path),
             "source.toml is the run's descriptor.toml")
         summary = WaitingTimes.source_summary(c)

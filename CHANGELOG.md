@@ -41,6 +41,8 @@ provenance schema 5, and a guard against reusing a workspace on another series.
 - The Geisenheim dataset descriptor replaces `retrieved = 2024-11-08`, which
   precedes the last row of the file (2024-11-12 22:00), by
   `retrieved_not_before = 2024-11-12`; the date of the download is not recorded.
+- The examples run against DeepSpaceTelemetry 3.5.0 and MarketTickStreamer 2.4.0,
+  pinned by commit; their collection contract asserts schema 5.
 - The README and the Validation page cite the dense crosscheck at version 0.7.2.
 - The `classify` docstring and the Pipeline page state the convention of the
   bounds: an exact wait is the point `lower = upper = τ`, every other index the

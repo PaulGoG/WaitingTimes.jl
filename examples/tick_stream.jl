@@ -29,7 +29,7 @@
 # (`follow_source`). It declares the closures as gaps of kind "session" and
 # generates one collection on the elapsed axis (exchange time in
 # nanoseconds) and one on the index axis (trade count). It then asserts the
-# collection contract (provenance schema 4, source summary, gap kinds,
+# collection contract (provenance schema 5, source summary, gap kinds,
 # record structure, per-class partitions); a producer change that breaks it
 # fails here. With raw session files as arguments the ticks
 # come from `replay_source(files; pace = :max)`, with `--follow` from
@@ -262,7 +262,7 @@ mktempdir() do dir
 
     # the collection contract
     for c in (ce, ci)
-        contract(c.metadata["schema"] == "waitingtimes-provenance/4", "schema 4")
+        contract(c.metadata["schema"] == "waitingtimes-provenance/5", "schema 5")
         summary = WaitingTimes.source_summary(c)
         contract(summary !== nothing && summary.producer == "MarketTickStreamer",
             "source summary names MarketTickStreamer")
