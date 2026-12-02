@@ -46,6 +46,12 @@ provenance schema 5, and a guard against reusing a workspace on another series.
   of each compared kernel. `scripts/crosscheck.jl` writes it as `seconds` and the
   time of the reference kernel as `base_seconds`.
 
+### Changed
+
+- The Geisenheim dataset descriptor states `retrieved = 2024-11-12`, the earliest
+  date consistent with the last row of the file.
+- The README and the Validation page cite the dense crosscheck at version 0.7.2.
+
 ## [0.7.2] - 2026-11-29
 
 Fixes found in a review of every change since 0.6.1.
