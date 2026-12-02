@@ -1284,6 +1284,72 @@ end
         end
     end
 
+    @testset "Older provenance schema is not extended" begin
+        mktempdir() do dir
+            settings = load_settings(quickstart_variant(dir, "older"; values = [
+                0.0005, 0.001]))
+            handle = generate(settings)
+            cdir = handle.dir
+            meta_path = joinpath(cdir, "metadata.toml")
+            @test TOML.parsefile(meta_path)["schema"] == "waitingtimes-provenance/5"
+            write(meta_path,
+                replace(read(meta_path, String),
+                    "waitingtimes-provenance/5" => "waitingtimes-provenance/4"))
+            listing(root) = sort!([relpath(joinpath(r, f), root)
+                                   for (r, ds, fs) in walkdir(root) for f in vcat(ds, fs)])
+            before = listing(cdir)
+            stamp = mtime(joinpath(cdir, "index.toml"))
+            @test_throws ArgumentError generate(settings)
+            @test listing(cdir) == before
+            @test mtime(joinpath(cdir, "index.toml")) == stamp
+            @test load_collection(cdir).id == handle.id
+        end
+    end
+
+    @testset "Censoring histogram follows the mode of the collection" begin
+        mktempdir() do dir
+            # sample index, gap [3, 5) after the second observation, Δ = 1
+            write(joinpath(dir, "x.csv"),
+                "value,label\n0.0,a\n0.0,b\n,c\n,d\n0.0,e\n1.0,f\n0.0,g\n0.0,h\n")
+            function config(mode)
+                path = joinpath(dir, "$mode.toml")
+                open(path, "w") do io
+                    TOML.print(io,
+                        Dict{String, Any}(
+                            "input" => Dict{String, Any}("path" => "x.csv",
+                                "format" => "csv", "value_column" => "value"),
+                            "gaps" => Dict{String, Any}("mode" => String(mode)),
+                            "quantization" => Dict{String, Any}("digits" => 1),
+                            "thresholds" => Dict{String, Any}("mode" => "explicit",
+                                "values" => [0.5, 2.0]),
+                            "algorithm" => Dict{String, Any}("reference_checks" => 0),
+                            "output" => Dict{String, Any}("root" => "collections_$mode",
+                                "format" => "csv")))
+                end
+                return path
+            end
+            elapsed = load_settings(config(:elapsed))
+            times = prepare(elapsed).series.times
+            @test times == [1, 2, 5, 6, 7, 8] && prepare(elapsed).series.gaps == [(3, 5)]
+            c = load_collection(generate(elapsed).dir)
+            @test c.metadata["schema"] == "waitingtimes-provenance/5" && c.mode === :elapsed
+            # at δ = 2 no index has a passage; every wait exceeds t_N - t_n, gaps or not
+            ch = WaitingTimes.censoring_histogram(c, "2.0")
+            @test ch.lower == sort(last(times) .- times[1:(end - 1)]) == [1, 2, 3, 6, 7]
+            @test ch.count == [1, 1, 1, 1, 1]
+            # at δ = 0.5 the indices before the passage are resolved, the two after it
+            # have no gap behind them
+            @test WaitingTimes.censoring_histogram(c, "0.5") ==
+                  (lower = [1, 2], count = [1, 1])
+
+            exact = load_collection(generate(load_settings(config(:exact))).dir)
+            @test exact.mode === :exact
+            # the first hidden point after t_n is 3 for n = 1, 2: bounds 3 - t_n - 1
+            ch = WaitingTimes.censoring_histogram(exact, "2.0")
+            @test ch.lower == [0, 1, 2, 3] && ch.count == [1, 2, 1, 1]
+        end
+    end
+
     @testset "Legacy export: the names and bytes of the 2024 files" begin
         mktempdir() do dir
             handle = run_pipeline(

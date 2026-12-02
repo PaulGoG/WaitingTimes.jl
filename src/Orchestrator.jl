@@ -41,7 +41,7 @@ export CollectionHandle, PreparedSeries, SourceRecord, ValidationReport, Compari
        KernelSummary, run_pipeline, prepare, generate, validate
 
 "provenance schema written into metadata files"
-const SCHEMA = "waitingtimes-provenance/4"
+const SCHEMA = "waitingtimes-provenance/5"
 
 """
     CollectionHandle
@@ -563,10 +563,12 @@ end
 $(TYPEDSIGNATURES)
 
 Classify the waiting times `τ` of threshold `δ`, build the distribution in the
-configured mode, write the partition, its censoring histogram and, under
-`[output].store_waiting_times`, the dense file (a file found in the place of any
-of them is backed up first), and return the index entry with the censoring file and
-its checksum. `search_seconds` is the search time attributed to the threshold.
+configured mode, write the partition, its censoring histogram (the bounds in the
+convention of the mode, `censoring_counts`) and, under
+`[output].store_waiting_times`, the dense file with the bounds of `classify` in
+either mode (a file found in the place of any of them is
+backed up first), and return the index entry with the censoring file and its
+checksum. `search_seconds` is the search time attributed to the threshold.
 """
 function write_partition!(timer, dir, id, session, δ::Threshold, τ, s::QuantizedSeries,
         settings::Settings, alg::AbstractSearch, search_seconds::Float64)
@@ -576,7 +578,7 @@ function write_partition!(timer, dir, id, session, δ::Threshold, τ, s::Quantiz
         d = @timeit timer "distribution" empirical_distribution(τ, δ, s, class;
             mode = settings.mode)
         exact, gap_crossing = class_columns(τ, class, d)
-        bounds, bound_counts = censoring_counts(class, lower)
+        bounds, bound_counts = censoring_counts(class, lower, s, settings.mode)
     end
     path = partition_path(dir, δ, settings.output_format)
     cens_path = censoring_path(dir, δ, settings.output_format)
@@ -721,8 +723,9 @@ process, or an error while the files of one threshold are written, leaves those
 files out of the index. An overwrite session that stops also leaves out the
 thresholds it has not written again yet; their old files stay in place. The
 next run computes what the index does not list, and backs up a file it finds in
-the place of a partition before writing it. The identity, the stored series and
-the memory bound are checked before the session writes any file but its log. The
+the place of a partition before writing it. The provenance schema, the identity, the
+stored series and the memory bound are checked before the session writes any file
+but its log; a collection of another schema than `SCHEMA` is not extended. The
 session record is written with `status = "running"` before the first threshold
 and rewritten with `status = "completed"` at the end. With
 `[algorithm].reference_checks > 0` the kernel is compared with the reference
@@ -753,9 +756,17 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
     checks = Dict{String, Any}[]
     with_run_logging(joinpath(dir, "run.log"); level = settings.log_level) do
         @info "collection" id dir session series=p.series_id observations=length(s) gaps=length(s.gaps)
-        # identity, series and memory bound are checked before the session writes anything
+        # schema, identity, series and memory bound are checked before the session writes
+        # anything
         meta_path = joinpath(dir, "metadata.toml")
         meta = isfile(meta_path) ? read_toml(meta_path) : initial_metadata(id, p, settings)
+        schema = get(meta, "schema", "")
+        schema == SCHEMA || throw(ArgumentError(
+            "directory $dir holds a collection of provenance schema $(repr(schema)), " *
+            "whose censoring histograms follow the bounds before 0.8.0; this version " *
+            "extends collections of $SCHEMA only: generate the collection again under " *
+            "another [output].root, or move the directory away",
+        ))
         toml_ready(meta["identity"]) == toml_ready(collection_identity(p, settings)) ||
             throw(ArgumentError(
                 "directory $dir holds a collection with a different identity",

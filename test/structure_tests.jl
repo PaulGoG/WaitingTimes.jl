@@ -244,7 +244,7 @@ end
         CSV.write(csv, DataFrame(t = 1:n, x = x))
         h = run_pipeline(axis_config(dir, csv, "elapsed"))
         c = load_collection(h.dir)
-        @test c.metadata["schema"] == "waitingtimes-provenance/4"
+        @test c.metadata["schema"] == "waitingtimes-provenance/5"
         for δ in ("0", "1", "2")
             d = distribution(c, δ)
             cc = WaitingTimes.class_counts(c, δ)
@@ -253,16 +253,26 @@ end
             @test cc.exact .+ cc.gap_crossing == WaitingTimes.counts(d)
             @test sum(cc.exact) == d.n_exact && sum(cc.gap_crossing) == d.n_gap_crossing
             @test sum(ch.count) == d.n_right_censored && issorted(ch.lower)
-            # the bounds are those of classify on the stored series
+            # :elapsed bounds: the elapsed time to the end of the stored record
             s = load_series(c)
             class, lower, _ = classify(waiting_times(s, parse_threshold(δ, 0)), s)
-            censored = [lower[k]
-                        for k in 1:(length(s) - 1) if class[k] == WT.CLASS_RIGHT_CENSORED]
+            candidates = 1:(length(s) - 1)
+            censored = [s.times[end] - s.times[k]
+                        for k in candidates if class[k] == WT.CLASS_RIGHT_CENSORED]
             @test sort(censored) == reduce(vcat, fill.(ch.lower, ch.count))
         end
         @test sum(WaitingTimes.class_counts(c, 1.0).gap_crossing) > 0
         exact = load_collection(run_pipeline(axis_config(dir, csv, "elapsed"; mode = "exact")).dir)
         @test all(iszero, WaitingTimes.class_counts(exact, "1").gap_crossing)
+        # :exact bounds: those of classify, before the first gap after the index
+        for δ in ("0", "1", "2")
+            s = load_series(exact)
+            ch = censoring_histogram(exact, δ)
+            class, lower, _ = classify(waiting_times(s, parse_threshold(δ, 0)), s)
+            censored = [lower[k]
+                        for k in 1:(length(s) - 1) if class[k] == WT.CLASS_RIGHT_CENSORED]
+            @test sort(censored) == reduce(vcat, fill.(ch.lower, ch.count))
+        end
         # the Fenwick sweep serves the thresholds in one pass and agrees
         fenwick = load_collection(run_pipeline(axis_config(dir, csv, "elapsed";
             search = "fenwick_sweep", root = joinpath(dir, "fenwick"))).dir)

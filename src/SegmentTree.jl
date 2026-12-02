@@ -31,6 +31,8 @@ Maximum segment tree over `N` positions padded to `P = nextpow(2, N)` leaves;
 $(TYPEDFIELDS)
 """
 struct MaxTree{Tv <: Integer}
+    "values the tree was built on"
+    values::Vector{Tv}
     "tree nodes, root at 1, children of `i` at `2i` and `2i + 1`"
     tree::Vector{Tv}
     "number of leaves (power of two)"
@@ -40,6 +42,7 @@ struct MaxTree{Tv <: Integer}
 end
 
 function MaxTree(q::AbstractVector{Tv}) where {Tv <: Integer}
+    values = q isa Vector ? q : collect(q)
     N = length(q)
     P = max(1, nextpow(2, N))
     tree = fill(typemin(Tv), 2P)
@@ -49,7 +52,7 @@ function MaxTree(q::AbstractVector{Tv}) where {Tv <: Integer}
     @inbounds for i in (P - 1):-1:1
         tree[i] = max(tree[2i], tree[2i + 1])
     end
-    return MaxTree{Tv}(tree, P, N)
+    return MaxTree{Tv}(values, tree, P, N)
 end
 
 """
@@ -93,7 +96,7 @@ function waiting_times!(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}, δ::
     length(τ) == N || throw(DimensionMismatch("τ has length $(length(τ)), series has $N"))
     d = check_threshold(s, δ)
     st = workspace === nothing ? MaxTree(q) : workspace
-    st.N == N || throw(DimensionMismatch("workspace was built for another series"))
+    st.values === q || throw(ArgumentError("workspace was built on another series"))
     τ[N] = zero(Tt)
     tforeach(1:(N - 1); chunksize = alg.chunk_size) do i
         @inbounds begin

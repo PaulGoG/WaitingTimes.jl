@@ -451,15 +451,170 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
         cut = empirical_distribution(τ_between, threshold(3, between), between;
             mode = :exact, horizon = 2)
         @test (cut.n_exact, cut.n_gap_crossing, cut.n_right_censored) == (1, 3, 0)
-        # sampling step 60: the first grid time in the gap [61, 180) after t = 0 is 120,
-        # beyond the horizon 90, but the rule takes a passage to be possible at every
-        # time unit of the gap, so both waits stay gap-crossing
+        # sampling step 60: the first hidden grid point after t = 0 is 120, beyond the
+        # horizon 90, so index 1 is censored; the earliest possible value of index 2 is
+        # 60, so it stays gap-crossing
         coarse = QuantizedSeries([0.0, 0.0, 5.0], 0; times = [0, 60, 180], cadence = 60)
         @test coarse.gaps == [(61, 180)]
         cut = empirical_distribution(
             waiting_times(coarse, 5), threshold(5, coarse), coarse;
             mode = :exact, horizon = 90)
-        @test (cut.n_exact, cut.n_gap_crossing, cut.n_right_censored) == (0, 2, 0)
+        @test (cut.n_exact, cut.n_gap_crossing, cut.n_right_censored) == (0, 1, 1)
+        class_coarse, lower_coarse, _ = classify(waiting_times(coarse, 5), coarse)
+        @test class_coarse ==
+              [WT.CLASS_GAP_CROSSING, WT.CLASS_GAP_CROSSING, WT.CLASS_RIGHT_CENSORED]
+        @test lower_coarse == [60, 0, 0]
+    end
+
+    @testset "Censoring bounds on the sampling grid" begin
+        E, G, R = WT.CLASS_EXACT, WT.CLASS_GAP_CROSSING, WT.CLASS_RIGHT_CENSORED
+        totals(d) = (d.n_exact, d.n_gap_crossing, d.n_right_censored)
+
+        # a declared gap that starts late: the first hidden point is 6, so the lower
+        # bounds are 6 - t_n - 1
+        s = declare_gaps(
+            QuantizedSeries([0.0, 0.0, 0.0, 5.0, 5.0], 0; times = [0, 1, 2, 10, 11]),
+            [(6, 10)])
+        τ = waiting_times(s, 5)
+        @test τ == [10, 9, 8, 0, 0]
+        class, lower, upper = classify(τ, s)
+        @test class == [G, G, G, R, R]
+        @test lower[1:4] == [5, 4, 3, 1]
+        @test upper[1:3] == [10, 9, 8]
+        δ = threshold(5, s)
+        # smallest possible values 6, 5, 4 against the horizon 5
+        @test totals(empirical_distribution(τ, δ, s; mode = :exact, horizon = 5)) ==
+              (0, 2, 2)
+        @test totals(empirical_distribution(τ, δ, s; mode = :elapsed, horizon = 5)) ==
+              (0, 0, 4)
+        # the class vector handed in changes nothing, a wrong one is refused
+        for mode in (:exact, :elapsed)
+            @test empirical_distribution(τ, δ, s, class; mode, horizon = 5) ==
+                  empirical_distribution(τ, δ, s; mode, horizon = 5)
+        end
+        wrong = copy(class)
+        wrong[1] = E
+        @test_throws ArgumentError empirical_distribution(τ, δ, s, wrong; mode = :exact,
+            horizon = 5)
+
+        # a gap without a grid point hides nothing: both waits are exact
+        s = declare_gaps(QuantizedSeries([0.0, 0.0, 5.0], 0; times = [0, 2, 4]), [(1, 2)])
+        τ = waiting_times(s, 5)
+        @test τ == [4, 2, 0]
+        class, lower, upper = classify(τ, s)
+        @test class == [E, E, R]
+        @test lower[1:2] == upper[1:2] == [4, 2]
+        δ = threshold(5, s)
+        @test empirical_distribution(τ, δ, s; mode = :exact).n_exact == 2
+        for mode in (:exact, :elapsed), horizon in (nothing, 3)
+
+            @test empirical_distribution(τ, δ, s, class; mode, horizon) ==
+                  empirical_distribution(τ, δ, s; mode, horizon)
+        end
+        @test_throws ArgumentError empirical_distribution(τ, δ, s, [G, E, R];
+            mode = :exact)
+
+        # right-censored bounds of the series with two gaps, both conventions
+        two = QuantizedSeries(
+            Union{Missing, Float64}[1, 0, 0, missing, 0, 0, 0, missing, missing, 5], 0)
+        class, lower, _ = classify(waiting_times(two, 10), two)
+        @test lower[1:6] == [2, 1, 0, 2, 1, 0]
+        @test WT.censoring_counts(class, lower, two, :exact) == ([0, 1, 2], [2, 2, 2])
+        @test WT.censoring_counts(class, lower, two, :elapsed) ==
+              ([3, 4, 5, 7, 8, 9], [1, 1, 1, 1, 1, 1])
+        @test_throws ArgumentError WT.censoring_counts(class, lower, two, :other)
+
+        # sampling step 10: hidden points 30 and 40
+        s = QuantizedSeries(zeros(5), 0; times = [0, 10, 20, 50, 60], cadence = 10)
+        @test s.gaps == [(21, 50)]
+        τ = waiting_times(s, 1)
+        @test τ == zeros(Int, 5)
+        class, lower, _ = classify(τ, s)
+        @test lower[1:4] == [20, 10, 0, 10]
+        @test WT.censoring_counts(class, lower, s, :elapsed) ==
+              ([10, 40, 50, 60], [1, 1, 1, 1])
+
+        # brute-force check from the definitions: hidden points enumerated on the
+        # grid t_1 + kΔ, cases 1-3 and the horizon rule applied literally
+        function reference_bounds(τ, times, gaps, Δ, H, mode)
+            # local: the testset scope holds class, lower and upper, which a closure
+            # would otherwise assign
+            local N, hidden, class, lower, upper, cut, bounds, support, histogram, after, p,
+            smallest
+            N = length(times)
+            hidden = [g for g in times[1]:Δ:times[N] if any(a <= g < b for (a, b) in gaps)]
+            class = fill(R, N - 1)
+            lower = zeros(Int, N - 1)
+            upper = zeros(Int, N - 1)
+            cut = fill(R, N - 1)
+            bounds = Int[]
+            for n in 1:(N - 1)
+                after = filter(>(times[n]), hidden)
+                p = isempty(after) ? nothing : minimum(after)
+                smallest = p === nothing ? nothing : p - times[n]
+                if τ[n] > 0 && (p === nothing || p > times[n] + τ[n])
+                    class[n] = E
+                    lower[n] = upper[n] = τ[n]
+                elseif τ[n] > 0
+                    class[n] = G
+                    lower[n] = p - times[n] - Δ
+                    upper[n] = τ[n]
+                else
+                    upper[n] = typemax(Int64)
+                    lower[n] = p === nothing ? times[N] - times[n] : p - times[n] - Δ
+                    push!(bounds, mode === :exact ? lower[n] : times[N] - times[n])
+                end
+                if mode === :elapsed
+                    cut[n] = class[n] == R || τ[n] > H ? R : class[n]
+                elseif class[n] == E
+                    cut[n] = τ[n] > H ? R : E
+                elseif class[n] == G
+                    cut[n] = smallest > H ? R : G
+                end
+            end
+            support = unique(sort(bounds))
+            histogram = (support, [count(==(v), bounds) for v in support])
+            return (; class, lower, upper, histogram,
+                totals = (count(==(E), cut), count(==(G), cut), count(==(R), cut)))
+        end
+
+        rng = StableRNG(20261202)
+        ncases = 0
+        mismatches = 0
+        for _ in 1:300
+            Δ = rand(rng, [1, 2, 3, 5])
+            N = rand(rng, 3:12)
+            times = Δ .* cumsum(rand(rng, 1:3, N))
+            times = times .- times[1] .+ rand(rng, 0:(Δ - 1))
+            values = rand(rng, 0:4, N)
+            d = rand(rng, 1:3)
+            intervals = Tuple{Int, Int}[]
+            for k in 1:(N - 1)
+                times[k + 1] - times[k] >= 2 && rand(rng) < 0.4 || continue
+                a = rand(rng, (times[k] + 1):(times[k + 1] - 1))
+                b = rand(rng, (a + 1):times[k + 1])
+                push!(intervals, (a, b))
+            end
+            isempty(intervals) && continue
+            ncases += 1
+            s = declare_gaps(QuantizedSeries(Float64.(values), 0; times), intervals)
+            step = reduce(gcd, diff(times))
+            τ = waiting_times(s, d)
+            δ = threshold(d, s)
+            class, lower, upper = classify(τ, s)
+            for H in 1:3:13, mode in (:exact, :elapsed)
+
+                ref = reference_bounds(τ, times, intervals, step, H, mode)
+                mismatches += class[1:(N - 1)] != ref.class
+                mismatches += lower[1:(N - 1)] != ref.lower
+                mismatches += upper[1:(N - 1)] != ref.upper
+                cut = empirical_distribution(τ, δ, s; mode, horizon = H)
+                mismatches += totals(cut) != ref.totals
+                mismatches += WT.censoring_counts(class, lower, s, mode) != ref.histogram
+            end
+        end
+        @test ncases > 200
+        @test mismatches == 0
     end
 
     @testset "Empirical distribution" begin
@@ -536,6 +691,47 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
                 end
                 @test waiting_times(s, deltas, FenwickSweep(); workspace = ws_fenwick) ==
                       references
+
+                # a workspace is refused for another series of the same length
+                other_values = copy(s.values)
+                other_values[1] += one(eltype(other_values))
+                other = QuantizedSeries(other_values, copy(s.times), s.digits;
+                    time_unit = s.time_unit)
+                δ = deltas[2]
+                @test_throws ArgumentError waiting_times(
+                    other, δ, GuardedSearch(); workspace = ws_guard)
+                @test_throws ArgumentError waiting_times(
+                    other, δ, SegmentTreeSearch(); workspace = ws_tree)
+                @test_throws ArgumentError waiting_times(
+                    other, δ, FenwickSweep(); workspace = ws_fenwick)
+                @test_throws ArgumentError waiting_times(
+                    other, deltas, FenwickSweep(); workspace = ws_fenwick)
+                @test_throws ArgumentError waiting_times(
+                    other, δ, DeviceSearch(); workspace = ws_device)
+                # same values on other times: refused by the device workspace
+                shifted = QuantizedSeries(s.values, s.times .+ one(eltype(s.times)),
+                    s.digits; time_unit = s.time_unit)
+                @test_throws ArgumentError waiting_times(
+                    shifted, δ, DeviceSearch(); workspace = ws_device)
+                # a series sharing the arrays of s (declare_gaps passes them through,
+                # when the constructor does not copy) keeps the workspaces valid
+                k = findfirst(>=(2), diff(s.times))
+                if k !== nothing
+                    t_k = s.times[k]
+                    shared = declare_gaps(s, [(t_k + one(t_k), t_k + 2one(t_k))])
+                    if shared.values === s.values && shared.times === s.times
+                        τ_shared = references[2]
+                        @test waiting_times(
+                            shared, δ, GuardedSearch(); workspace = ws_guard) == τ_shared
+                        @test waiting_times(
+                            shared, δ, SegmentTreeSearch(); workspace = ws_tree) ==
+                              τ_shared
+                        @test waiting_times(
+                            shared, δ, FenwickSweep(); workspace = ws_fenwick) == τ_shared
+                        @test waiting_times(
+                            shared, δ, DeviceSearch(); workspace = ws_device) == τ_shared
+                    end
+                end
             end
         end
         # the smallest series and the ends of the Int32 range, every kernel; the

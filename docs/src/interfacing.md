@@ -61,7 +61,10 @@ c.metadata["producer"]                    # code identity of WaitingTimes in the
 ```
 
 `class_counts` and `censoring_histogram` return `nothing` for a collection of
-provenance schema 2. The segment lengths ``L_s`` give the erosion weight
+provenance schema 2. From schema 5 the censoring bounds follow the mode of the
+collection, the elapsed time to the end of the record in `:elapsed` mode and the
+lower bound of [`classify`](@ref) in `:exact` mode; schemas 3 and 4 hold the
+latter, in its form of 0.7, in both modes. The segment lengths ``L_s`` give the erosion weight
 ``w(k) = \sum_s (L_s - k)_+``, the number of index pairs `k` observations
 apart inside one segment, without the series. `WaitingTimes.describe(s)`
 summarises a series (observations, record length, time span, value
@@ -97,7 +100,7 @@ page, among them
 The field layout of [`WaitingTimeDistribution`](@ref) (twelve fields,
 `horizon` last) and its twelve- and eleven-argument constructors, the latter
 without a horizon, are part of the contract, as are the file layout and
-column names of a collection of provenance schema 4 (schemas 2 and 3 are
+column names of a collection of provenance schema 5 (schemas 2 to 4 are
 also read).
 
 Two lower-level readers suit tabular work:
@@ -112,7 +115,8 @@ stats = read_index(dir)                              # per-threshold counts and 
 
 Outside Julia, the partitions `distributions/delta=<δ>.csv` (or Arrow) are
 plain tables with a header row; `delta` in the file name has exactly
-`digits` decimals. `censoring/delta=<δ>` holds the censoring histograms,
+`digits` decimals. `censoring/delta=<δ>` holds the censoring histograms, with
+bounds in the convention of the collection's mode,
 `gaps.csv` and `segments.csv` the gaps with their kinds and the segments
 between them, and `summary.csv` the per-threshold statistics.
 

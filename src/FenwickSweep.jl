@@ -21,11 +21,14 @@ struct FenwickSweep <: AbstractSearch end
 """
     FenwickWorkspace{Tv}
 
-Sorted distinct values, the rank of every observation, and the tree buffer.
+The values it was built on, their sorted distinct values, the rank of every
+observation, and the tree buffer.
 
 $(TYPEDFIELDS)
 """
 struct FenwickWorkspace{Tv <: Integer}
+    "values the workspace was built on"
+    values::Vector{Tv}
     "sorted distinct values"
     unique_values::Vector{Tv}
     "rank of each observation in `unique_values`"
@@ -35,9 +38,11 @@ struct FenwickWorkspace{Tv <: Integer}
 end
 
 function FenwickWorkspace(q::AbstractVector{Tv}) where {Tv <: Integer}
+    values = q isa Vector ? q : collect(q)
     unique_values = sort!(unique(q))
     rank = [searchsortedfirst(unique_values, v) for v in q]
-    return FenwickWorkspace{Tv}(unique_values, rank, fill(typemax(Int), length(unique_values)))
+    return FenwickWorkspace{Tv}(values, unique_values, rank,
+        fill(typemax(Int), length(unique_values)))
 end
 
 workspace(::FenwickSweep, s::QuantizedSeries) = FenwickWorkspace(s.values)
@@ -65,8 +70,7 @@ function waiting_times!(
     end
     ds = [check_threshold(s, δ) for δ in δs]
     ws = workspace === nothing ? FenwickWorkspace(q) : workspace
-    length(ws.rank) == N ||
-        throw(DimensionMismatch("workspace was built for another series"))
+    ws.values === q || throw(ArgumentError("workspace was built on another series"))
     uniq, rank, tree = ws.unique_values, ws.rank, ws.tree
     U = length(uniq)
     fill!(tree, typemax(Int))

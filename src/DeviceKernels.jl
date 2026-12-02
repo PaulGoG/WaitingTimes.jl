@@ -43,11 +43,16 @@ end
     DeviceWorkspace
 
 Series arrays resident on the device, the suffix maxima and the result
-buffer, uploaded once per series and reused across thresholds.
+buffer, uploaded once per series and reused across thresholds, with the host
+arrays they were uploaded from.
 
 $(TYPEDFIELDS)
 """
-struct DeviceWorkspace{Q, T, M, R}
+struct DeviceWorkspace{Q, T, M, R, HV, HT}
+    "host values the workspace was uploaded from"
+    host_values::HV
+    "host times the workspace was uploaded from"
+    host_times::HT
     "values on the device"
     values::Q
     "times on the device"

@@ -360,7 +360,7 @@ const MANIFEST_FILE = "manifest_snapshot.toml"
 
 "provenance schemas the read side understands"
 const READABLE_SCHEMAS = ("waitingtimes-provenance/2", "waitingtimes-provenance/3",
-    "waitingtimes-provenance/4")
+    "waitingtimes-provenance/4", "waitingtimes-provenance/5")
 
 "keys of the `[series]` section a collection of schema 3 or later must carry"
 const SERIES_KEYS = ("time_axis", "time_unit", "time_unit_original", "record_length",
@@ -371,7 +371,7 @@ $(TYPEDSIGNATURES)
 
 Open the collection at `dir` (a directory holding `metadata.toml`). The
 metadata are validated: the provenance schema must be one this version reads
-(`waitingtimes-provenance/2`, `/3` or `/4`), and a collection of schema 3 or
+(`waitingtimes-provenance/2`, `/3`, `/4` or `/5`), and a collection of schema 3 or
 later must state its time axis (`elapsed` or `index`), time units and record
 structure. Collections of schema 2 are read with time axis `:elapsed`. Returns
 a [`Collection`](@ref). Throws an `ArgumentError` when `metadata.toml` is
@@ -478,11 +478,17 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Histogram of the lower bounds of the right-censored indices at `δ`:
-`(lower, count)`, the elapsed time from each censored index to the last
-observation before its first gap (or the end of the record), in increasing
-order. `nothing` for a collection written before the histograms were recorded
-(provenance schema 2).
+Histogram of the censoring bounds of the right-censored indices at `δ`, the
+indices without an observed passage: `(lower, count)`, the distinct bounds in
+increasing order and their counts. From provenance schema 5 the bounds follow
+the mode of the collection: in `:elapsed` mode the elapsed time from the index
+to the end of the record, in `:exact` mode the lower bound of
+[`classify`](@ref WaitingTimes.classify), which allows for the grid points a gap
+hides. A collection
+of schema 3 or 4 holds the `:exact`-convention bounds of 0.7 in both modes, the
+elapsed time to the last observation before the first gap after the index (or
+to the end of the record). `nothing` for a collection written before the
+histograms were recorded (provenance schema 2).
 """
 function censoring_histogram(c::Collection, δ)
     entry = find_partition(c, as_threshold(c, δ))

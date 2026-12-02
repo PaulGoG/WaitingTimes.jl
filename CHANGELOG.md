@@ -3,6 +3,43 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
+## [Unreleased]
+
+Censoring bounds on the sampling grid and in the convention of the mode,
+provenance schema 5, and a guard against reusing a workspace on another series.
+
+### Breaking
+
+- Provenance schema 5 (`waitingtimes-provenance/5`). The censoring histogram of
+  an `:elapsed` collection holds the elapsed time to the end of the record,
+  ``t_N - t_n``, for every index without an observed passage. Schema 4 stored
+  the bound before the first gap after the index, the convention of `:exact`
+  mode, in both modes, so an estimator for censored data fitted to an
+  `:elapsed` collection saw censoring times that were too short wherever a gap
+  followed the index. `generate` refuses to extend a collection of an older
+  schema, before it writes anything; such a collection is read as written.
+  Identifiers are unchanged.
+- `classify` takes unobserved samples to lie on the sampling grid
+  ``t_1 + \Delta\mathbb{Z}``, ``\Delta`` the sampling step. A gap that holds no
+  grid point no longer makes a wait gap-crossing, and the lower bound of a
+  gap-crossing or right-censored wait is the first grid point the gap hides
+  after the index, minus the time of the index, minus ``\Delta``. For a gap that
+  starts one grid step after an observation, as every detected gap does, the
+  bound is that of 0.7; it is larger for a declared gap that starts later, such
+  as a session closure or a scheduled outage.
+- In `:exact` mode a horizon censors a gap-crossing wait when its earliest
+  possible value on the grid exceeds the horizon. 0.7 required the observations
+  before the gap to span the horizon, which is exact only on a unit-spaced axis
+  with the gap starting right after an observation.
+- A kernel refuses, with an `ArgumentError`, a workspace built on another values
+  array, and the device kernel one built on another times array; the check is by
+  identity and costs nothing. 0.7 compared lengths only, so the workspace of
+  another series of the same length gave wrong waiting times. The workspaces of
+  the guarded scan (`SearchWorkspace`), the segment tree, the Fenwick sweep and
+  the device kernel hold these arrays; `SearchWorkspace(q)` builds one from the
+  values. A series derived by `declare_gaps` copies its values and needs a
+  workspace of its own.
+
 ## [0.7.2] - 2026-11-29
 
 Fixes found in a review of every change since 0.6.1.

@@ -33,7 +33,7 @@ they differ ([Pipeline](pipeline.md)).
 
 ## Files
 
-`metadata.toml` (schema `waitingtimes-provenance/4`) holds the schema
+`metadata.toml` (schema `waitingtimes-provenance/5`) holds the schema
 version, the `[artefact]` section (identifier, kind, creation time, parents),
 the `[identity]`, the `[series]` section, the `[dataset]` section with the
 descriptor, the `[source]` section when `[input].source_descriptor` is set,
@@ -87,7 +87,14 @@ partitions carry none. A collection of schema 2 (WaitingTimes 0.2) is read
 with time axis `elapsed`, gaps of kind `unknown`, and without class counts
 or censoring histograms. A collection of schema 3 (0.3 and 0.4) reads as
 written; schema 4 drops the catalogue and the duplicate observation count
-and records kernels as the configuration spells them.
+and records kernels as the configuration spells them. A collection of schema 4
+(0.5 to 0.7) reads as written; its censoring histograms hold the bounds of 0.7
+in both modes, the elapsed time to the last observation before the first gap
+after the index, or to the end of the record. Schema 5 (0.8) stores them in the
+convention of the mode ([Pipeline](pipeline.md)). WaitingTimes 0.8 does not
+extend a collection of an older schema: the session stops before it writes
+anything, and the collection is generated again under another `[output].root`
+or after its directory is moved away.
 
 ## Code identity
 

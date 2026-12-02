@@ -60,8 +60,14 @@ Series-level precomputation reused across thresholds.
 $(TYPEDFIELDS)
 """
 struct SearchWorkspace{Tv <: Integer}
+    "values the workspace was built on"
+    values::Vector{Tv}
     "``M_n = \\max_{m \\ge n} q_m``"
     suffix_maximum::Vector{Tv}
+end
+
+function SearchWorkspace(q::Vector{Tv}) where {Tv <: Integer}
+    SearchWorkspace{Tv}(q, suffix_maximum(q))
 end
 
 """
@@ -87,12 +93,15 @@ Series-level precomputation of `alg` on `s`, reused across thresholds:
 `nothing` for [`NaiveSearch`](@ref) and [`StreamingSearch`](@ref), the suffix
 maxima (`SearchWorkspace`) for [`GuardedSearch`](@ref), a `MaxTree` for
 [`SegmentTreeSearch`](@ref), a `FenwickWorkspace` for [`FenwickSweep`](@ref),
-and the device-resident arrays for [`DeviceSearch`](@ref). A kernel checks a
-workspace it is passed against the series by length only: the workspace of
-another series of the same length gives wrong waiting times.
+and the device-resident arrays for [`DeviceSearch`](@ref). A kernel refuses,
+with an `ArgumentError`, a workspace built on another values array (and, for the
+device kernel, another times array). The check is by identity, so a workspace
+stays valid only while that array is not mutated in place, and a series derived
+by [`declare_gaps`](@ref) or another constructor that copies the values holds
+another array, for which the workspace is built again.
 """
 workspace(::NaiveSearch, ::QuantizedSeries) = nothing
-workspace(::GuardedSearch, s::QuantizedSeries) = SearchWorkspace(suffix_maximum(s.values))
+workspace(::GuardedSearch, s::QuantizedSeries) = SearchWorkspace(s.values)
 
 """
     workspace_bytes(alg::AbstractSearch, s::QuantizedSeries)::Int
@@ -151,7 +160,7 @@ Waiting times of every index of `s` at threshold `δ` into `τ` (length `N`),
 in the time unit of `s` and of the element type of `s.times`, with `0` where
 no passage is observed. `workspace` is built on demand for kernels that need
 one; a workspace passed in must be `workspace(alg, s)` of this series, which
-is checked by its length only.
+is checked by the identity of the values array (an `ArgumentError` otherwise).
 """
 function waiting_times!(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}, δ::Threshold,
         alg::NaiveSearch; workspace = nothing) where {Tv, Tt}
@@ -174,8 +183,8 @@ function waiting_times!(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}, δ::
     length(τ) == N || throw(DimensionMismatch("τ has length $(length(τ)), series has $N"))
     d = check_threshold(s, δ)
     ws = workspace === nothing ? WaitingTimes.workspace(alg, s) : workspace
+    ws.values === q || throw(ArgumentError("workspace was built on another series"))
     M = ws.suffix_maximum
-    length(M) == N || throw(DimensionMismatch("workspace was built for another series"))
     τ[N] = zero(Tt)
     tforeach(1:(N - 1); chunksize = alg.chunk_size) do i
         @inbounds τ[i] = q[i] + d > M[i + 1] ? zero(Tt) : scan_forward(q, t, i, d, N)

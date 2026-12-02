@@ -11,18 +11,14 @@ convention of the original analysis) every observed passage contributes; in
 ``H`` the waits known to exceed ``H`` are counted as right-censored, so the
 support ends at ``H``: in `:elapsed` mode every wait longer than ``H``, the time
 across a gap counting as elapsed; in `:exact` mode an exact wait longer than
-``H``, and a gap-crossing one only when the last observation before its gap
-lies at least ``H`` after the index (otherwise the passage may lie in the gap
-within ``H``, and the wait stays gap-crossing). The rule takes a passage to be
-possible at every time unit of a gap, as the lower bounds of
-[`classify`](@ref) do: on a time axis whose sampling step exceeds one unit, or
-before a declared gap that starts after the last observation, a wait whose
-first possible passage on the sampling grid lies beyond ``H`` stays
-gap-crossing. `n_right_censored` also counts
-the indices without an observed passage, whose waits are censored at the lower
-bounds of [`classify`](@ref), shorter than ``H`` near the end of the record or
-before a gap; an estimator treats the former as censored at ``H`` and the
-latter at those bounds.
+``H``, and a gap-crossing one when its earliest possible value exceeds ``H``:
+the first grid point hidden by a gap after the index (the grid of
+[`classify`](@ref)), minus the time of the index. Otherwise the passage may lie
+in the gap within ``H``, and the wait stays gap-crossing. `n_right_censored`
+also counts the indices without an observed passage, censored at
+``t_N - t_n`` in `:elapsed` mode and at the lower bounds of [`classify`](@ref)
+in `:exact` mode; an estimator treats the waits censored by the horizon as
+censored at ``H``.
 
 $(TYPEDFIELDS)
 """
@@ -102,8 +98,9 @@ function empirical_distribution(
         throw(DimensionMismatch("$(length(class)) classes for $(length(τ)) waiting times"))
     length(τ) == length(s) ||
         throw(DimensionMismatch("$(length(τ)) waiting times for $(length(s)) observations"))
-    check_classes(class, τ, s)
-    class = horizon === nothing ? class : censor_beyond(class, τ, s, horizon, mode)
+    hidden = hidden_starts(s, sampling_step(s))
+    check_classes(class, τ, s, hidden)
+    class = horizon === nothing ? class : censor_beyond(class, τ, s, hidden, horizon, mode)
     acc = class_totals(class)
     keep = mode === :elapsed ? (CLASS_EXACT, CLASS_GAP_CROSSING) : (CLASS_EXACT,)
     N = length(τ)
@@ -125,21 +122,24 @@ end
 """
 Refuse classes other than those [`classify`](@ref) gives `τ` on `s` at the
 candidate indices `1:N-1`: right-censored exactly where `τ` is zero,
-gap-crossing where a gap starts after `t_n` and before `t_n + τ[n]`, exact
-otherwise. One pass over the indices and the gaps, both sorted.
+gap-crossing where the first grid point hidden by a gap after `t_n` lies before
+`t_n + τ[n]`, exact otherwise. `hidden` is `hidden_starts(s)`. One pass over the
+indices and the gaps that hide a grid point, both sorted.
 """
 function check_classes(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
-        s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
-    times, gaps = s.times, s.gaps
+        s::QuantizedSeries{Tv, Tt}, hidden::Tuple{Vector{Tt}, Vector{Tt}}) where {Tv, Tt}
+    times = s.times
+    starts, firsts = hidden
     g = 1
     for n in 1:(length(τ) - 1)
         t_n = times[n]
-        while g <= length(gaps) && first(gaps[g]) <= t_n   # first gap starting after t_n
+        # first gap after t_n that hides a grid point
+        while g <= length(starts) && starts[g] <= t_n
             g += 1
         end
-        # first(gaps[g]) - t_n is positive and within the record, so it cannot wrap
+        # firsts[g] - t_n is positive and within the record, so it cannot wrap
         expected = τ[n] == 0 ? CLASS_RIGHT_CENSORED :
-                   g <= length(gaps) && first(gaps[g]) - t_n < τ[n] ? CLASS_GAP_CROSSING :
+                   g <= length(starts) && firsts[g] - t_n < τ[n] ? CLASS_GAP_CROSSING :
                    CLASS_EXACT
         class[n] == expected || throw(ArgumentError(
             "class $(Int(class[n])) of index $n disagrees with its waiting time " *
@@ -149,22 +149,27 @@ function check_classes(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
     return nothing
 end
 
-"copy of `class` with the waits known to exceed `horizon` marked right-censored"
+"""
+copy of `class` with the waits known to exceed `horizon` marked right-censored; `hidden`
+is `hidden_starts(s)`
+"""
 function censor_beyond(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
-        s::QuantizedSeries{Tv, Tt}, horizon::Integer, mode::Symbol) where {Tv, Tt}
+        s::QuantizedSeries{Tv, Tt}, hidden::Tuple{Vector{Tt}, Vector{Tt}},
+        horizon::Integer, mode::Symbol) where {Tv, Tt}
     censored = Vector{UInt8}(class)
     times = s.times
-    starts = first.(s.gaps)
+    starts, firsts = hidden
     for n in 1:(length(τ) - 1)
+        # the earliest possible value of a gap-crossing wait lies below τ[n]
         τ[n] > horizon || continue
         if mode === :exact && class[n] == CLASS_GAP_CROSSING
-            # the passage may lie in the gap: the wait exceeds the horizon only when
-            # the observations before the gap already span it (the lower bound of
-            # `classify`)
-            # a gap follows t_n: the classes have passed `check_classes`
+            # the passage may lie in the gap: the wait is known to exceed the horizon
+            # only when its earliest possible value, at the first hidden grid point
+            # after t_n, does; that point exists, the classes having passed
+            # `check_classes`
             t_n = times[n]
             g = searchsortedfirst(starts, t_n + one(Tt))
-            last_observation_before(times, starts[g]) - t_n >= horizon || continue
+            firsts[g] - t_n > horizon || continue
         end
         censored[n] = CLASS_RIGHT_CENSORED
     end
@@ -212,13 +217,26 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Histogram of the lower bounds of the right-censored candidate indices
-(`1:N-1`): the distinct bounds in increasing order and their counts. With the
-bounds from [`classify`](@ref) it carries the information a censored-data
-estimator needs beyond the distribution itself.
+Histogram of the censoring bounds of the right-censored candidate indices
+(`1:N-1`) of `s`, the indices without an observed passage, in the convention of
+`mode`: in `:exact` mode the lower bounds `lower` of [`classify`](@ref), which
+allow for the passages a gap may hide; in `:elapsed` mode the elapsed time to
+the end of the record, ``t_N - t_n``, whatever the gaps. Returns the distinct
+bounds in increasing order and their counts, the information a censored-data
+estimator needs beyond the distribution itself. Another `mode` is refused with
+an `ArgumentError`.
 """
-function censoring_counts(class::AbstractVector{UInt8}, lower::AbstractVector{Tt}) where {Tt}
-    bounds = Tt[lower[n] for n in 1:(length(class) - 1) if class[n] == CLASS_RIGHT_CENSORED]
+function censoring_counts(class::AbstractVector{UInt8}, lower::AbstractVector{Tt},
+        s::QuantizedSeries, mode::Symbol) where {Tt}
+    times = s.times
+    candidates = 1:(length(class) - 1)
+    bounds = if mode === :exact
+        Tt[lower[n] for n in candidates if class[n] == CLASS_RIGHT_CENSORED]
+    elseif mode === :elapsed
+        Tt[times[end] - times[n] for n in candidates if class[n] == CLASS_RIGHT_CENSORED]
+    else
+        throw(ArgumentError("mode must be :elapsed or :exact, got :$mode"))
+    end
     return run_lengths(sort!(bounds))
 end
 
