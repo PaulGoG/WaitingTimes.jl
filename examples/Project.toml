@@ -10,8 +10,8 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 WaitingTimes = "78cbc771-1cb5-4db9-b01d-2cca60acb935"
 
 [sources]
-DeepSpaceTelemetry = {rev = "49130b0e93dffcdb7d8639112e1303d9b72de319", url = "https://github.com/PaulGoG/DeepSpaceTelemetry.jl"}
-MarketTickStreamer = {rev = "c23da9d71e955ac7d8b154166b09dda10e9d87de", url = "https://github.com/PaulGoG/MarketTickStreamer.jl"}
+DeepSpaceTelemetry = {rev = "2501483e22d076dd54f43592a41c40685ea6d2ef", url = "https://github.com/PaulGoG/DeepSpaceTelemetry.jl"}
+MarketTickStreamer = {rev = "cc63af5452b76685ea0d525cacc7c003b0ec8e06", url = "https://github.com/PaulGoG/MarketTickStreamer.jl"}
 WaitingTimes = {path = ".."}
 
 [compat]
