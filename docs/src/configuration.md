@@ -20,6 +20,7 @@ value_column = 9                  # column name or 1-based index
 time_column = ""                  # column name or index; "" = sample index
 time_unit = "sample"              # "sample" | "nanosecond" | "microsecond" | "millisecond" | "second" | "minute" | "hour" | "day"
 time_axis = "elapsed"             # "elapsed" | "index"
+sampling_step = "auto"            # "auto" | integer >= 1; declared sampling step in the time unit of the clock
 time_format = ""                  # Dates format for textual stamps; "" = ISO 8601 or numeric
 epoch_unit = "second"             # unit of numeric stamps: "nanosecond" | "microsecond" | "millisecond" | "second" | "minute" | "hour" | "day"
 delimiter = ""                    # one character; "" = format default
@@ -35,9 +36,9 @@ steps = [                         # applied in order; see Preprocessing steps be
 ]
 
 [gaps]
-declared = ""                     # TOML of declared gaps (intervals and/or [[gaps]] tables); "" = none
+declared = ""                     # TOML of declared gaps and of the observation span; "" = none
 detect = "cadence"                # "none" | "cadence"
-cadence = 1                       # >= 1; largest spacing between consecutive observations that is not a gap, in time units
+cadence = 1                       # >= 1 and >= sampling_step; longest silence that is not a gap, in time units; default: the declared sampling_step, else 1
 mode = "elapsed"                  # "elapsed" | "exact"
 
 [quantization]
@@ -110,6 +111,20 @@ collection can be rebuilt on the other axis, and on the index axis the gaps
 of the original clock are written to `gaps_original.csv`. The time axis
 enters the series identity.
 
+## Sampling step
+
+`[input].sampling_step` declares that every sample of the source, observed or
+not, lies on ``t_1 + Δ\mathbb{Z}``, with ``Δ`` the step in the time unit of the
+clock ([Observation record](@ref)). The declaration is checked: a spacing of
+consecutive observations that is not a multiple of ``Δ`` is an error naming
+the pair. `"auto"` declares nothing; the bounds of the waits then take every
+time unit as a possible sample, and the `sampling_step` stored with the series
+is the greatest common divisor of the spacings, an inference about the
+observed time stamps only. On `time_axis = "index"` the row ordinal is the
+lattice, with step 1. A declared step enters the series identity, whereas
+`"auto"` adds nothing to it, so a configuration without a declared step keeps
+its identifier.
+
 ## Gap kinds
 
 Every gap carries a kind and a source. Gaps detected from the spacing of
@@ -118,6 +133,7 @@ Gaps declared in the `[gaps].declared` file take the kind and source given
 there:
 
 ```toml
+span = [0, 172800000]             # observation span [start, stop) in the series' time unit; optional
 kind = "gap"                      # default kind of the intervals: "declared" | "hole" | "gap" | "session"
 source = "masks/gaps.csv"         # default source; the file's name when absent
 intervals = [[0, 600000], [7200000, 9600000]]   # [start, stop) in the series' time unit
@@ -131,16 +147,39 @@ source = "exchange calendar"
 
 `hole` and `gap` name the declared-hole feed (`holes.csv`) and the gap
 table (`masks/gaps.csv`) of a DeepSpaceTelemetry.jl run, `session` a session
-calendar or an exchange closure, `declared` any other declaration. A
-detected gap that overlaps declared ones is absorbed into them (they keep
-their kind and extend to cover it), so a producer's hole is one gap of the
-producer's kind. Declarations of one kind that overlap or touch merge;
-touching declarations of different kinds stay separate gaps; overlapping
-ones of different kinds merge, with the kinds joined by `+` (`session+hole`).
-A declared interval must lie inside the record and contain no observation.
-It refers to the clock of the series after the preprocessing steps: a step
-with `splice = true` moves the later times back, and a declaration has to
-follow.
+calendar or an exchange closure, `declared` any other declaration. Declared
+intervals keep their extent, kind and source, and a detected gap is never
+merged into them: detection measures the silence outside the declarations.
+Between consecutive observations, and between the ends of the span and the
+first and last observation, the lattice instants covered by no declaration
+are counted, and when ``Δ(u + 1)`` exceeds the cadence, ``u`` being their
+number and ``Δ`` the declared sampling step (one time unit without one), the
+parts of that interval outside the declarations that hold such an instant
+become detected gaps. Declarations of one kind that overlap or touch merge;
+touching declarations of different kinds stay separate gaps; overlapping ones
+of different kinds merge, with the kinds joined by `+` (`session+hole`). A
+declared interval must lie inside the observation span and contain no
+observation. It refers to the clock of the series after the preprocessing
+steps: a step with `splice = true` moves the later times back, and a
+declaration has to follow.
+
+`span = [start, stop]` declares the observation span, the half-open interval
+``[\mathrm{start}, \mathrm{stop})`` in the series' time unit; the file may
+hold the span alone. It gives the start and end of the observation where they
+differ from the first and last observation: a session that opens before its
+first print, an acquisition that ends after its last event, samples lost
+before the first or after the last delivered one. Without it the span runs
+from the first observation to one time unit after the last.
+
+`[gaps].detect` states how the record is complete outside its gaps. With
+`"cadence"` a silence longer than the cadence is unobserved time; with the
+cadence equal to the step this describes a regularly sampled record whose
+every missing sample is a gap. With `"none"` the record is complete outside
+the declared gaps: an event-driven record, or a sampled record whose every
+loss is declared. On an event-driven record a detected gap is an inference
+from silence whose start follows the last event, so the cadence is chosen
+above the longest silence of the observed time, or detection is set to
+`"none"`.
 
 ## Choosing `digits`
 

@@ -23,7 +23,7 @@ collection, writes one partition per threshold, runs reference checks, and
 records the session. With the Fenwick sweep a session's thresholds are
 computed in one pass per batch, the batch as large as `[limits].max_ram_gb`
 leaves room for. The collection directory (provenance schema
-`waitingtimes-provenance/5`) is
+`waitingtimes-provenance/6`) is
 
 ```
 data/<collection id>/
@@ -40,7 +40,7 @@ data/<collection id>/
 ├── series.<csv|arrow>          values, times, row, time_original
 ├── series.toml                 description of the series and its preparation record
 ├── gaps.csv                    start, stop, kind, source
-├── segments.csv                start, stop, length, kind_before, kind_after
+├── segments.csv                start, stop, length, positions, kind_before, kind_after
 ├── gaps_original.csv           gaps of the original clock (index axis only)
 ├── distributions/delta=<fixed>.<csv|arrow>   tau, count, pmf, cdf, ccdf, count_exact, count_gap_crossing
 ├── censoring/delta=<fixed>.<csv|arrow>       lower, count
@@ -56,48 +56,50 @@ support value; in `:exact` mode the distribution holds exact waits only and
 distribution leaves out by the time at which their wait is censored, so that
 the partition and the histogram form a right-censored sample for an estimator
 such as Kaplan–Meier. In `:elapsed` mode these are the indices without an
-observed passage, censored at the elapsed time to the end of the record,
-``t_N - t_n``. In `:exact` mode they are the gap-crossing and the right-censored
-indices, censored at the end of the stretch observed before the first gap after
-``t_n``, one time unit before the gap starts (or at ``t_N - t_n`` without a
-later gap): an exact wait is one that ends within that stretch, given that the
-record is complete outside its gaps, as the classes assume. For a gap that
-starts one unit after an observation, as every detected gap does, this is the
-lower bound of [`classify`](@ref); for a declared gap that starts later, as a
-market closure after the last trade, it is longer.
+observed passage, censored at the elapsed time to the last observable instant
+of the record: ``t_N - t_n`` without a declared span, and on an event-driven
+record with a declared span the time to the declared end. In `:exact` mode
+they are the gap-crossing and the right-censored indices, censored at
+``C_n``, the elapsed time to the end of the stretch of observed time that
+holds the index ([Observation record](@ref)): an exact wait is one that ends
+within that stretch, given that the record is complete outside its gaps, as
+the gap list asserts. ``C_n`` is also the `lower` bound of the dense files.
 
 Kaplan–Meier and similar estimators require the censoring time of an index to
 be independent of its wait [KaplanMeier1958, KalbfleischPrentice2002](@cite).
-In `:elapsed` mode the censoring time is ``t_N - t_n`` whatever the gaps, so
-only the end of the record matters: it is independent of the waits on a
-regular sampling grid, and not on an event-driven record, whose last
-observation is an event. In `:exact` mode the gaps matter as well, and the
-censoring is independent of the waits when the gaps and the end of the record
-depend neither on the values nor on the times of the observations, and the law
-of the wait is the same at every position of an index relative to the gaps:
-on a stationary record sampled on a regular grid whose missing samples are
-unrelated to the values, or with gaps declared from schedules or closures and
-`[gaps].detect = "none"`. It is not when gaps are detected from the spacing of
-an event-driven record (a detected gap starts one unit after the last event,
-and a declared closure merges into it), at the end of such a record, after
-pruning that keeps the slot (`clip_*` with `splice = false`), whose gaps follow
-the values, or when the waits change with the position relative to a schedule
-of gaps, as under an intraday or diurnal profile; no censoring time computed
-from the record removes the dependence. On sessions of ten time units of random
-arrivals separated by declared closures of fifteen, a Kaplan–Meier estimate
-from the stored products recovers the survival of the waits with
-`detect = "none"` and falls to 0.39 instead of 0.61 after five steps with a
-cadence of ten units, which detects the closures alone. The bounds of
-[`classify`](@ref) in the dense files remain valid in every case. The dense files
-`waiting_times/delta=<δ>` (`[output].store_waiting_times = true`) hold one row
-per index (`tau`, `class`, `lower`, `upper`), with the bounds of
-[`classify`](@ref) in either mode: the wait itself for an exact index
-(`lower = upper = tau`), ``\mathrm{lower} < T \le \mathrm{upper}`` for a
-gap-crossing one, ``T > \mathrm{lower}`` for a right-censored one, whose `upper`
-is the sentinel `typemax`. They are needed only for statistics of individual
-indices. At about 25 bytes per index
+In `:elapsed` mode this holds on a regular sampling grid or with a declared
+span. In `:exact` mode it requires, in addition, gaps that depend neither on
+the values nor on the times of the observations, and a law of the wait that
+does not change with the position of the index relative to the gaps. Gaps
+detected from the silence of an event-driven record break the condition, a
+detected gap starting after the last event; so does pruning that keeps the
+slot (`clip_*` with `splice = false`), whose gaps follow the values, and a
+wait law that follows a schedule of gaps, as under an intraday or diurnal
+profile; no censoring time computed from the record removes the dependence.
+On 20 000 sessions of ten time units, with an arrival at each unit with
+probability 0.2 and independent values, separated by declared closures, the
+exact survival at ``\delta = 0`` after five steps is 0.615. With the calendar
+and the span declared and `detect = "none"`, a Kaplan–Meier estimate from the
+stored products gives 0.613, and so does a cadence of 100 units, which
+detects nothing whatever the length of the closures; a cadence of ten units,
+which marks the longer silences of the sessions, gives 0.554, and one of four
+units 0.302. The bounds of [`classify`](@ref) in the dense files remain valid
+in every case. The dense files `waiting_times/delta=<δ>`
+(`[output].store_waiting_times = true`) hold one row per index (`tau`,
+`class`, `lower`, `upper`), with the bounds of [`classify`](@ref) in either
+mode: the wait itself for an exact index (`lower = upper = tau`),
+``\mathrm{lower} < T \le \mathrm{upper}`` for a gap-crossing one,
+``T > \mathrm{lower}`` for a right-censored one, whose `upper` is the
+sentinel `typemax`; `lower` is ``C_n`` for every index that is not exact.
+They are needed only for statistics of individual indices. At about 25 bytes per index
 and threshold in Arrow and 30 to 40 in CSV, a series of 10⁶ points over a
 grid of 1000 thresholds writes some 25 to 40 GB.
+
+The admissible starts, the number of indices from which a wait of ``k`` is
+observable, are not stored per threshold, being a property of the record:
+`admissible_starts(load_series(c), k; mode)` computes them
+([`admissible_starts`](@ref)), and the `positions` column of `segments.csv`
+gives them in closed form for `:exact` collections of regular records.
 
 Rerunning with a wider threshold grid adds partitions and appends a session;
 existing partitions are skipped unless `[output].overwrite = true`, in which

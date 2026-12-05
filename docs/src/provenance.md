@@ -9,7 +9,7 @@ serialisation of its identity fields (keys sorted, values only).
 | Kind | Identity |
 |---|---|
 | `dataset` | SHA-256 of the raw file, value column, time column, the reader options `format`, `delimiter` and `header`, and the SHA-256 of the source descriptor when one is configured |
-| `series` | dataset identifier, time unit and epoch unit, time format, time axis, missing and tie policies, preprocessing steps with the default of every key they omit ([`resolved_step`](@ref WaitingTimes.Config.resolved_step)), digits, gap declaration and detection settings |
+| `series` | dataset identifier, time unit and epoch unit, time format, time axis, missing and tie policies, preprocessing steps with the default of every key they omit ([`resolved_step`](@ref WaitingTimes.Config.resolved_step)), digits, the sampling step when one is declared, gap declaration and detection settings |
 | `collection` | series identifier, distribution mode |
 
 The identity covers what determines the series, as the configuration states
@@ -24,7 +24,9 @@ different series do not share an identifier. A declared-gap file enters by
 its SHA-256, not its name; the source label of the gaps it declares defaults
 to that name, so a renamed copy gives the same identifier, and `gaps.csv`
 keeps the labels of the session that created the collection (set `source` in
-the file to make the label part of the identity). Kernel, backend, machine and commit are recorded in the session
+the file to make the label part of the identity). A declared sampling step
+enters the series identity; a configuration without one keeps its
+identifier, and the schema tells the content apart. Kernel, backend, machine and commit are recorded in the session
 and not hashed, since every kernel must give the same result; the thresholds
 are left out too, so that a collection can be extended later. The version of
 the preprocessing code is not hashed: a session that extends a collection
@@ -33,7 +35,7 @@ they differ ([Pipeline](pipeline.md)).
 
 ## Files
 
-`metadata.toml` (schema `waitingtimes-provenance/5`) holds the schema
+`metadata.toml` (schema `waitingtimes-provenance/6`) holds the schema
 version, the `[artefact]` section (identifier, kind, creation time, parents),
 the `[identity]`, the `[series]` section, the `[dataset]` section with the
 descriptor, the `[source]` section when `[input].source_descriptor` is set,
@@ -46,8 +48,11 @@ that completed.
   axis (`elapsed` or `index`) with the time unit of the series and the time
   unit and epoch of the input's clock (`time_unit_original`,
   `epoch_original`), the number of observations and gaps, the gaps by kind,
-  and the record structure: sampling step, record length in sampling steps,
-  number of segments. The input file is named by its path relative to
+  and the record structure: sampling step and whether it is declared
+  (`sampling_step`, `sampling_step_declared`), record length in sampling
+  steps, number of segments, the stretches of observed time (`n_segments`),
+  and the observation span `[start, stop)` and whether it is declared
+  (`span`, `span_declared`). The input file is named by its path relative to
   `[output].root`, the directory that holds the collection, with `/`
   separators: `normpath(joinpath(dirname(collection), source))` names the
   input as long as the two keep their places (the path is resolved lexically,
@@ -66,6 +71,8 @@ that completed.
   session, the file it is copied to (`manifest_snapshot.toml`) and the Julia
   version.
 
+`segments.csv` holds one row per stretch of observed time, with its numbers
+of observations (`length`) and of lattice instants (`positions`).
 `index.toml` lists every partition with its file, checksum, session and
 per-threshold statistics; `summary.csv` is regenerated from it after every
 checkpoint of a session and at its end.
@@ -90,13 +97,19 @@ written; schema 4 drops the catalogue and the duplicate observation count
 and records kernels as the configuration spells them. A collection of schema 3
 or 4 (0.3 to 0.7) reads as written; its censoring histograms hold the
 right-censored indices alone, at the lower bound of [`classify`](@ref), in both
-modes. From schema 5 (0.8) the histogram holds every index the distribution
-leaves out, at its censoring time in the convention of the mode
-([Pipeline](pipeline.md)).
-The identifier names the series and the mode, not the code, so a collection of
-schema 4 and one of schema 5 can share an identifier and differ in their
-histograms: a consumer keys stored results on the identifier and the schema.
-WaitingTimes 0.8 does not extend a collection of another schema: the session
+modes. A collection of schema 5 (0.8) reads as written; its histogram holds
+every index the distribution leaves out, at its censoring time in the
+convention of the mode, but the histograms and the bounds of its dense files
+follow the rule of that version: a declared gap overlapped by a detected one
+was merged into it, and the bounds of [`classify`](@ref) ran to the last
+observation before the first gap. It declares neither sampling step nor
+observation span. From schema 6 the histograms and the bounds follow the
+stretches of observed time on the declared step and within the declared span
+([Observation record](@ref), [Pipeline](pipeline.md)).
+The identifier names the series and the mode, not the code, so collections of
+two schemas can share an identifier and differ in their histograms: a
+consumer keys stored results on the identifier and the schema. A session of
+this version does not extend a collection of another schema: the session
 stops before anything in its directory changes, and the collection is generated
 again under another `[output].root` or after its directory is moved away.
 

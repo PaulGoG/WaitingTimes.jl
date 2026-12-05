@@ -52,6 +52,66 @@ bracketed) or right-censored, and the distribution records the three counts.
 An `:exact` mode that keeps only exact waits exists for comparison studies
 and is not the default.
 
+## Observation record
+
+Two declarations state how the source was observed
+([Configuration](configuration.md)). A sampling step ``Δ``
+(`[input].sampling_step`) states that every sample of the source, observed or
+not, lies on the lattice ``t_1 + Δ\mathbb{Z}``; it is validated on the
+spacings, each of which must be a multiple of ``Δ``. Without it every time
+unit may hold a sample. An observation span ``[a, b)`` (`span` in the file of
+declared gaps) states the interval over which the source was observed; by
+default it runs from the first observation to one time unit after the last.
+Gaps lie inside the span and contain no observation.
+
+The observable set is the set of lattice instants of the span that lie in no
+gap; every observation belongs to it, and a gap that hides no lattice instant
+changes nothing but the gap table. Its maximal runs of consecutive instants
+are the stretches of observed time, the segments of
+[`segment_table`](@ref WaitingTimes.segment_table), each with its number of
+lattice instants (`positions`) and of observations (`length`). The gap list
+asserts that an observable instant without an observation held nothing to
+observe. With detection this is the statement that a silence longer than the
+cadence is unobserved time; without detection, that the record is complete
+outside the declared gaps.
+
+The horizon ``C_n`` of a candidate ``n`` is the elapsed time from ``t_n`` to
+the last instant of the stretch that holds it, a multiple of ``Δ``. A passage
+at or before ``t_n + C_n`` is observed, so with ``T`` the true wait (the first
+passage among observed and unobserved samples) and ``\tau`` the observed one,
+[`classify`](@ref) assigns
+
+| Class | Condition | Bound on ``T`` |
+|---|---|---|
+| exact | ``0 < \tau \le C_n`` | ``T = \tau`` |
+| gap-crossing | ``\tau > C_n`` | ``C_n < T \le \tau`` |
+| right-censored | no observed passage | ``T > C_n`` |
+
+and on a declared step ``T \ge C_n + Δ`` in the last two classes.
+
+A wait of ``k`` time units is observable from ``n`` in the `:exact`
+convention when every lattice instant of ``(t_n, t_n + k]`` is observable,
+that is ``k \le C_n``, and in the `:elapsed` convention when the instant
+``t_n + k`` is observable. The number ``w(k)`` of candidates from which it is
+observable ([`admissible_starts`](@ref)) is a property of the record alone and
+vanishes for a ``k`` off the lattice. On a complete regular record of ``N``
+samples both conventions give
+
+```math
+w(k) = N - k/Δ ,
+```
+
+and on a regular record in segments of ``\mathrm{positions}_s`` lattice
+instants the `:exact` convention gives
+
+```math
+w(k) = \sum_s \left(\mathrm{positions}_s - k/Δ\right)_+ .
+```
+
+Under start-time stationarity the expected number of recorded waits of length
+``k`` is ``w(k)\,p(k)``, with ``p`` the law of the wait (of the first observed
+passage in the `:elapsed` convention).
+
 ## Pruning versus gaps
 
 A recorded gap is time that passed unobserved. The observation is absent but
@@ -86,5 +146,8 @@ The test suite enforces
   solution;
 - rejection of thresholds off the grid;
 - invariance of every waiting time under declaration or detection of gaps;
+- equality of the classes, bounds, censoring times and admissible starts with
+  a brute-force enumeration of the lattice on random records with declared
+  steps, spans and gaps;
 - equality of the streaming kernel with the batch reference kernel on every
   prefix of a record.

@@ -14,7 +14,7 @@ breaks it fails there.
 ## The collection contract
 
 Whatever the input, a collection of provenance schema
-`waitingtimes-provenance/5` holds
+`waitingtimes-provenance/6` holds
 
 - the source descriptor of the input verbatim (`source.toml`) and its
   normalised summary (`[source]` of `metadata.toml`: producer, version, code
@@ -22,15 +22,21 @@ Whatever the input, a collection of provenance schema
 - the code identity of WaitingTimes and the resolved manifest of every
   session (`[producer]`, `[environment]`, `manifest_snapshot.toml`);
 - the gaps with their kinds and sources (`gaps.csv`), the segments between
-  them (`segments.csv`) and the record structure in `[series]`;
+  them (`segments.csv`) and the record structure in `[series]`, with the
+  sampling step and the observation span and whether each is declared;
 - the time axis and the clock of the input (`[series]`, `series.<ext>`, and
   `gaps_original.csv` on the index axis);
 - per threshold the distribution with its counts split by class and the
   histogram of the censoring bounds.
 
+From a producer it needs the samples with their times, the sampling step when
+the samples lie on one, the observation span (the start and end of the
+observation), and the losses by their exact extent, those before the first
+and after the last delivered sample included.
+
 ## DeepSpaceTelemetry.jl
 
-A finished run directory (`RUN_COMPLETE`) of DeepSpaceTelemetry 2.5 or later
+A finished run directory (`RUN_COMPLETE`) of DeepSpaceTelemetry 2.6 or later
 provides everything a collection needs. The delivered batches under
 `ground/<BATCH>/` hold `metadata.json` (`content_epoch`, `payload_row`) and
 `seg_<id>.csv` (one column per payload column); sample `k` of a batch lies
@@ -45,8 +51,10 @@ the run directory).
 
 | Collection | From the run |
 |---|---|
-| series | the delivered samples, time in milliseconds from the payload origin; the rows of the holes inside the delivered span as missing values |
-| gaps | the holes of `masks/gaps.csv` inside the delivered span, kind `gap` (or of `holes.csv`, kind `hole`), source the file; the spacing of the samples finds the same holes, adjacent ones merged |
+| series | the delivered samples, time in milliseconds from the payload origin; the rows of the holes as missing values |
+| sampling step | the sample period in milliseconds |
+| observation span | from the payload origin (row 1, time zero) to the last generated row: the last row a delivered batch or a hole of the record covers |
+| gaps | every hole of `masks/gaps.csv`, kind `gap` (or of `holes.csv`, kind `hole`), source the file, those before the first and after the last delivered sample included; within the span the spacing of the samples finds the same holes, adjacent ones merged. The rows of an external payload that the mission never generated (cause `not_generated`) lie after the span and are no gap of it |
 | `time_axis = "elapsed"` | mission time on the payload grid |
 | `time_axis = "index"` | the payload row, counted from the first delivered row |
 | source | `descriptor.toml`; the producer's code is `git_tree_sha1` with `git_dirty`, and `git_commit` when the run was made from a copy pinned by a full commit hash (2.6.1 and later) |
@@ -60,8 +68,15 @@ is in the reader subpackage, which the producer bounds by `3.1`: an
 environment that keeps the 3.1.0 reader beside 3.1.1 stamps the flag until
 the reader is resolved again.
 
-Holes before the first and after the last delivered sample lie outside the
-record of the series and are reported, not declared. The tick clock of the
+`examples/telemetry_run.jl` declares `sampling_step` as the sample period in
+milliseconds, the span from the payload origin to the last generated row, and
+every hole of the record in `masks/gaps.csv` as a gap of kind `gap`. In the
+shipped scenario these are 167 holes, 85 of them before the
+first or after the last delivered sample, and 74 gaps once adjacent holes
+merge; the gaps found by the spacing within that span are the same holes. The
+contract asserts that none is left to detection, that `positions == length`
+in every segment, and that the admissible starts of the `:exact` convention
+follow from the segments. The tick clock of the
 producer (`simulation.mode = "tick"`) runs a scenario deterministically: two
 runs of one configuration agree on every product but the wall-clock column of
 `mission_profile.csv`.
@@ -120,10 +135,17 @@ identity of the producer beside the version.
 | Collection | From the session |
 |---|---|
 | series | the price-forming prints, time in nanoseconds since the UNIX epoch, at the venue's resolution (`timestamp_unit` of the sidecar: nanoseconds on the SIP, microseconds on Binance) |
-| gaps | the exchange closures between regular sessions, kind `session`, from the venue's calendar (`provider_spec`: time zone, regular session; `session_days`); a threshold on the spacing finds the same closures but starts each one one unit after the last trade, which makes the `:exact` censoring depend on the waits ([Pipeline](pipeline.md)): with `mode = "exact"`, declare the closures and set `detect = "none"` |
+| observation span | from the open of the first session to the end of the capture: the close of the last session, the end of the last requested date of a backfill, or the last print of a tape that stops before either. The producer writes no end of the record on the exchange clock; it follows from the venue's calendar or from the requested dates |
+| gaps | the exchange closures between sessions, kind `session`, from the venue's calendar (`provider_spec`: time zone, regular session; `session_days`). A declared closure keeps the extent of the calendar, and the cadence measures the silence of the open market alone: set `detect = "none"`, or a cadence above the longest silence of the open market, since a detected gap starts after the last print and its censoring then depends on the waits ([Pipeline](pipeline.md)). The producer writes no loss intervals, so an outage of the feed is known only by its silence |
 | `time_axis = "elapsed"` | exchange time at the stream's resolution |
 | `time_axis = "index"` | the trade count; closures close |
 | source | the session sidecar |
+
+`examples/tick_stream.jl` declares the closures of the calendar and the span
+from the open of the first session to the last print of its tape. Under
+`detect = "cadence"` with a cadence of one minute the closures keep the
+extent of the calendar and the segments of the elapsed axis are the sessions,
+from open to close, which the contract asserts.
 
 The prints of one matching event share the exchange timestamp (on a liquid
 crypto pair most consecutive prints), so on the elapsed axis `tie_policy`
@@ -135,5 +157,6 @@ decides which print of an instant the series keeps; the producer's
 A CSV, DAT or Arrow file with a value column and an optional time column is
 read as it is: the time axis is the time column (or the row), missing values
 keep their row, and gaps are detected from the cadence or declared in a
-gap file with their kinds ([Gap kinds](@ref)). On the index axis the row of
+gap file with their kinds ([Gap kinds](@ref)). A file sampled on a regular
+grid declares its step ([Sampling step](@ref)). On the index axis the row of
 the file is the time.

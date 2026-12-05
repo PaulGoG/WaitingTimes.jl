@@ -41,6 +41,7 @@ declare_gaps
 WaitingTimes.GAP_KINDS
 gap_table
 classify
+admissible_starts
 class_counts
 class_totals
 WaitingTimes.with_step
@@ -155,6 +156,7 @@ WaitingTimes.Preprocessing.collapse_ties
 WaitingTimes.Preprocessing.quantized_series
 WaitingTimes.Preprocessing.index_series
 WaitingTimes.Preprocessing.read_gap_intervals
+WaitingTimes.Preprocessing.read_gap_span
 WaitingTimes.Preprocessing.sampling_summary
 WaitingTimes.Preprocessing.value_summary
 WaitingTimes.Preprocessing.resolution_digits

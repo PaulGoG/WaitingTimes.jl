@@ -3,6 +3,89 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
+## [0.9.0] - 2026-12-05
+
+A series declares how it was observed, by its sampling step and its observation
+span, and the bounds of every wait, the censoring times and the number of starts
+from which a wait is observable follow from the stretches of observed time
+(provenance schema 6). Every entry under Changed is breaking.
+
+### Added
+
+- Declared sampling step: `[input].sampling_step` (keyword `step` of
+  `QuantizedSeries` and of `Preprocessing.quantized_series`) states that every
+  sample of the source, observed or not, lies on the lattice `t_1 + step·ℤ`. The
+  declaration is checked on the spacings. A gap that hides no instant of the
+  lattice then leaves the classes alone, the bounds are multiples of the step,
+  and a gap-crossing wait is at least `lower + step`. Without it every time unit
+  may hold a sample, as before, and `sampling_step` remains the greatest common
+  divisor of the spacings, which says nothing of the unobserved samples. On the
+  index axis the row ordinal is the lattice, with step 1.
+- Declared observation span: `span = [start, stop]` in the `[gaps].declared` file
+  (keyword `span`) states the interval over which the source was observed where
+  it differs from the first and last observation: a session that opens before its
+  first print, an acquisition that ends after its last event, samples lost before
+  the first or after the last delivered one. Gaps may lie anywhere in the span.
+- `admissible_starts(s, k; mode)`: the number of indices from which a wait of `k`
+  time units is observable, a property of the record alone. It is the weight of a
+  model truncated by the record: `N - k/step` on a complete regular record, the
+  sum of `(positions - k/step)_+` over the segments in `:exact` mode, and the
+  number of indices whose instant `t_n + k` is observable in `:elapsed` mode,
+  where a gapped record admits fewer starts than `N - k/step`.
+- `segments.csv` gains the column `positions`, the number of lattice instants of
+  a segment, and `[series]` the keys `sampling_step_declared`, `span` and
+  `span_declared`. `Preprocessing.read_gap_span` reads the span of a gap file.
+- The examples declare what their producers state. `telemetry_run.jl` declares
+  the sample period as the step, the span from the payload origin to the last
+  generated row, and every hole of `masks/gaps.csv`, those before the first and
+  after the last delivered sample included (85 of the 167 holes of the shipped
+  scenario); `tick_stream.jl` declares the calendar's closures and the span from
+  the first open to the last print.
+
+### Changed
+
+- Provenance schema 6 (`waitingtimes-provenance/6`). A collection of schema 5 is
+  read as written, with the censoring histograms and dense bounds of 0.8, and is
+  not extended. The identifier of a configuration that declares no sampling step
+  is unchanged; a declared step enters the series identity.
+- Declared gaps keep their extent. A detected gap is no longer merged into the
+  declared ones it overlaps: it is cut around them, and detection measures the
+  silence outside the declarations, on the lattice and within the span. A closure
+  is therefore not detected because of its own length, and the stretch before it
+  ends at its declared start instead of one unit after the last observation. Gap
+  tables of series with both kinds list them apart. On sessions of ten time units
+  of random arrivals separated by declared closures, a Kaplan–Meier estimate from
+  the stored products gives 0.613 after five steps against an exact 0.615, with
+  detection off or with a cadence of 100 units, whatever the length of the
+  closures; 0.8.0 gave 0.39 with closures of fifteen units and a cadence of ten.
+  A cadence that marks silences inside the sessions still biases the estimate
+  (0.554 at ten units, 0.302 at four): a detected gap on an event-driven record
+  is an inference from silence and follows the last event.
+- `classify`, the `:exact` horizon rule and the dense files take their bounds
+  from the end of the stretch of observed time that holds the index, as the
+  `:exact` censoring histogram of 0.8.0 already did; `lower` of an index that is
+  not exact equals its censoring time. With detected gaps only, nothing changes.
+  The bounds grow for a declared gap that starts later than one time unit after
+  the last observation before it, where 0.8.0 stopped at that observation; this
+  rests on what the gap list asserts, now documented: with `detect = "cadence"` a
+  silence longer than the cadence is unobserved time, and with `detect = "none"`
+  the record is complete outside the declared gaps.
+- In `:elapsed` mode an index without an observed passage is censored at the last
+  observable instant of the record: `t_N - t_n` as before without a declared
+  span, and with one the time to the declared end.
+- `segment_table` and `segment_runs` describe the stretches of observed time; a
+  segment of an event-driven record may hold no observation, and `segment_runs`
+  returns `(first, last, start, stop, positions, kind_before, kind_after)`.
+  `merge_gaps` cuts detected entries around declared ones, and `declare_gaps`
+  accepts an interval anywhere in the span.
+- `[gaps].cadence` defaults to the declared sampling step; a cadence below it is
+  refused. `Preprocessing.quantized_series` builds the gap list in one pass, so
+  that detection sees the declarations.
+- `empirical_distribution` refuses, with classes handed in, a waiting time that
+  is negative or reaches beyond the last observation.
+- The examples run against DeepSpaceTelemetry 3.5.1 and MarketTickStreamer
+  2.4.1, pinned by commit; their collection contract asserts schema 6.
+
 ## [0.8.0] - 2026-12-02
 
 Censoring histograms that form, with the distribution, a right-censored sample

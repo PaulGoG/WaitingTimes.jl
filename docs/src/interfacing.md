@@ -53,23 +53,35 @@ c.time_axis                               # :elapsed or :index
 c.n_observed                              # observations of the prepared series
 class_counts(c, "1.0")                    # (support, exact, gap_crossing) per support value
 WaitingTimes.censoring_histogram(c, "1.0")   # (lower, count): censoring times of the indices left out
-WaitingTimes.segment_lengths(c)           # runs of observations between gaps
+WaitingTimes.segment_lengths(c)           # observations in each segment (stretch of observed time)
 WaitingTimes.record_length(c)             # grid positions from the first to the last observation
+admissible_starts(s, k; mode = :exact)    # starts from which a wait of k time units is observable
 source_descriptor(c)                      # the producer's descriptor, verbatim, or nothing
 WaitingTimes.source_summary(c)            # its normalised identity, or nothing
 c.metadata["producer"]                    # code identity of WaitingTimes in the latest session
 ```
 
 `class_counts` and `censoring_histogram` return `nothing` for a collection of
-provenance schema 2. From schema 5 the histogram and the distribution form a
-right-censored sample in either mode ([Pipeline](pipeline.md)); in a collection
-of schema 3 or 4 the histogram holds the right-censored indices alone, at the
-lower bound of [`classify`](@ref), in both modes. The segment lengths ``L_s`` give the erosion weight
-``w(k) = \sum_s (L_s - k)_+``, the number of index pairs `k` observations
-apart inside one segment, without the series. `WaitingTimes.describe(s)`
-summarises a series (observations, record length, time span, value
-statistics, sampling step, gaps by kind), and with CairoMakie loaded
-`WaitingTimes.plot_values(s)` draws its value histogram.
+provenance schema 2. The histogram and the distribution form a right-censored
+sample in either mode ([Pipeline](pipeline.md)), in a collection of schema 5
+under the rule of the version that wrote it ([Provenance](provenance.md)); in a
+collection of schema 3 or 4 the histogram holds the right-censored indices
+alone, at the lower bound of [`classify`](@ref), in both modes.
+`WaitingTimes.describe(s)` summarises a series (observations, record length,
+time span, value statistics, sampling step, gaps by kind), and with CairoMakie
+loaded `WaitingTimes.plot_values(s)` draws its value histogram.
+
+The finite record enters an analysis in one of two ways. By truncation, the
+completed waits are fitted with a model weighted by ``w(k)``, the number of
+starts from which a wait of ``k`` is observable ([Observation record](@ref)):
+from [`admissible_starts`](@ref), or on a regular `:exact` record in closed
+form from the `positions` column of `segments.csv`,
+``w(k) = \sum_s (\mathrm{positions}_s - k/Δ)_+``. By censoring, the
+distribution and the censoring histogram are taken as a right-censored
+sample, under the conditions stated on the [Pipeline](pipeline.md) page. Both
+follow from the same record: in `:exact` mode ``w(k)`` counts the indices with
+``C_n \ge k``, and ``C_n`` is the censoring time of every index the
+distribution leaves out.
 
 A collection generated with `[input].source_descriptor` names its source.
 `source_descriptor(c)` returns the descriptor's table, and `source.toml` in
@@ -100,8 +112,11 @@ page, among them
 The field layout of [`WaitingTimeDistribution`](@ref) (twelve fields,
 `horizon` last) and its twelve- and eleven-argument constructors, the latter
 without a horizon, are part of the contract, as are the file layout and
-column names of a collection of provenance schema 5 (schemas 2 to 4 are
-also read).
+column names of a collection of provenance schema 6 (schemas 2 to 5 are
+also read): among them the `[series]` keys `sampling_step`,
+`sampling_step_declared`, `span`, `span_declared`, `record_length` and
+`n_segments` of `metadata.toml`, and the columns `start`, `stop`, `length`,
+`positions`, `kind_before` and `kind_after` of `segments.csv`.
 
 Two lower-level readers suit tabular work:
 
@@ -118,7 +133,8 @@ plain tables with a header row; `delta` in the file name has exactly
 `digits` decimals. `censoring/delta=<δ>` holds the censoring histograms, with
 bounds in the convention of the collection's mode,
 `gaps.csv` and `segments.csv` the gaps with their kinds and the segments
-between them, and `summary.csv` the per-threshold statistics.
+between them, each with its numbers of observations (`length`) and of lattice
+instants (`positions`), and `summary.csv` the per-threshold statistics.
 
 ### The format of the original analysis
 

@@ -131,6 +131,17 @@ WaitingTimes.class_columns
 WaitingTimes.GapEntry
 WaitingTimes.gap_entries
 WaitingTimes.segment_runs
+WaitingTimes.stretches
+WaitingTimes.stretch_horizons
+WaitingTimes.Stretch
+WaitingTimes.bound_step
+WaitingTimes.span_instants
+WaitingTimes.first_hidden_instant
+WaitingTimes.last_lattice_instant
+WaitingTimes.lattice_count
+WaitingTimes.declared_union
+WaitingTimes.detect_in_region!
+WaitingTimes.declared_entries
 WaitingTimes.run_lengths
 WaitingTimes.check_gap_kind
 WaitingTimes.KIND_PRECEDENCE

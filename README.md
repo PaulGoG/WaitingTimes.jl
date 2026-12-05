@@ -133,7 +133,7 @@ push!(est, t_ns, price)                        # one sample; snapshot(est) gives
 | Device kernel (KernelAbstractions extension) | CPU backend in the test suite; oneAPI on an Intel Arc GPU through the opt-in tests in `test/device/`; the CUDA, AMDGPU and Metal backends have not been run on a device |
 | Gaps, classification, empirical distribution | in the test suite; the EUR-USD files of the 2024 generator are reproduced exactly |
 | Online estimator (`OnlineWaitingTimes`) | equal to the batch result on every prefix of a record; memory bounded by a horizon |
-| Pipeline: configuration, preprocessing, automatic `digits`, storage, provenance, resume | quickstart end to end in the tests; the published treatment of the Trieste series reproduces the files of the 2024 generator on the first two years of the record; writes provenance schema 5 and reads schemas 2 to 4 |
+| Pipeline: configuration, preprocessing, automatic `digits`, storage, provenance, resume | quickstart end to end in the tests; the published treatment of the Trieste series reproduces the files of the 2024 generator on the first two years of the record; writes provenance schema 6 and reads schemas 2 to 5 |
 | Consumers of MarketTickStreamer.jl and DeepSpaceTelemetry.jl | `examples/`, run in CI against the pinned producer versions |
 | Distributions.jl, CairoMakie and UnicodePlots extensions | in the test suite |
 
@@ -152,7 +152,10 @@ and handled as integers, so every kernel produces bit-identical results; the
 naive forward scan (`NaiveSearch`) is the reference implementation the other
 kernels are checked against. Time passes through missing samples
 and data gaps; gaps are recorded and reported (`gap_table`, `classify`) and
-never alter a waiting time.
+never alter a waiting time. A series may declare its sampling step and its
+observation span, from which the bounds of every wait and the number of
+starts from which a wait of a given length is observable
+(`admissible_starts`) follow.
 
 `SegmentTreeSearch` is the default kernel, at milliseconds per threshold on
 millions of points. `FenwickSweep` computes many thresholds in one sweep and
@@ -231,7 +234,7 @@ WaitingTimes.jl/
 │   ├── WaitingTimes.jl           # module root: imports, includes, exports
 │   ├── Quantization.jl           # decimal integer grid, Threshold, formatting
 │   ├── Series.jl                 # PreparationRecord, QuantizedSeries with explicit gaps
-│   ├── Gaps.jl                   # gap detection, declaration with kinds, record structure, classification
+│   ├── Gaps.jl                   # gap detection, declaration with kinds, record structure, stretches of observed time, admissible starts, classification
 │   ├── Describe.jl               # describe(s): summary of a series
 │   ├── Kernels.jl                # NaiveSearch (reference kernel), GuardedSearch, scan_work
 │   ├── SegmentTree.jl            # SegmentTreeSearch, the production kernel
@@ -279,7 +282,8 @@ WaitingTimes.jl/
 │   ├── preprocessing_tests.jl    # configuration and preprocessing tables, grid arithmetic, ignored-key warnings
 │   ├── identity_tests.jl         # tree hash, manifest resolution, code identity
 │   ├── structure_tests.jl        # gap kinds, record structure, time axes, partitions, round trip
-│   ├── contract_tests.jl         # schema-2 read, dense files, limit guards, reference kernels, gap absorption
+│   ├── contract_tests.jl         # schema-2 read, dense files, limit guards, reference kernels, declared gaps and their extent
+│   ├── observation_tests.jl      # declared step and span: reference cases, brute force on the lattice, admissible starts
 │   ├── device/                   # opt-in oneAPI tests on an Intel GPU (own environment)
 │   └── fixtures/                 # EUR-USD and Trieste (1927–1928) inputs with outputs of the 2024 generator; README.md
 │       ├── schema2/              # hand-written schema-2 collection

@@ -29,9 +29,9 @@
 # sample period), the origin of the payload, and every hole by its rows, those
 # before the first and after the last delivered sample included. The series
 # therefore declares its step, an observation span from the payload origin to
-# the last row the table or a delivered batch covers, and the holes as gaps of
-# kind "gap". The gaps detected from the sample spacing within that span are
-# the same holes, without their causes.
+# the last generated row, and the holes as gaps of kind "gap". The gaps
+# detected from the sample spacing within that span are the same holes,
+# without their causes.
 #
 # `descriptor.toml` is the run's identity (run, producer version and code
 # identity, configuration hash, seed, product checksums);
@@ -147,12 +147,16 @@ if !isempty(feed)
     println("holes.csv settled to the same ", nrow(holes), " holes: ", settled)
 end
 
-# The record runs from the payload origin (row 1, time zero) to the last row
-# the table or a delivered batch covers: up to there every payload row is
-# either delivered or listed, so the holes before the first and after the last
-# delivered sample are declared like those between. The spacing of the samples,
-# measured on the sampling step within that span, finds the same holes,
-# adjacent ones merged, without their causes.
+# The record runs from the payload origin (row 1, time zero) to the last
+# generated row, the last one a delivered batch or a hole of the record covers:
+# up to there every payload row is either delivered or listed, so the holes
+# before the first and after the last delivered sample are declared like those
+# between. The rows of an external payload that the mission never generated
+# (cause not_generated) lie after the end of the observation and are no hole of
+# it. The spacing of the samples, measured on the sampling step within that
+# span, finds the same holes, adjacent ones merged, without their causes.
+holes = holes[causes .!= "not_generated", :]
+causes = String.(holes.Cause)
 first_row, last_row = times[1] ÷ period_ms + 1, times[end] ÷ period_ms + 1
 end_row = max(last_row, maximum(holes.RowLast; init = last_row))
 span = (0, end_row * period_ms)
