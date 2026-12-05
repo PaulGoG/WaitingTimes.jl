@@ -24,10 +24,14 @@
 # `(r - 1) / sample_rate` from the origin is
 # payload row `r` (`row_time`). `masks/gaps.csv`, the settled table of every
 # hole of the delivered record with its cause (lost, pruned, undelivered,
-# generation gaps), is read with `TelemetryCore.read_table`. Its holes are the
-# declared gaps of the series, of kind "gap", and cross-check the gaps
-# detected from the sample spacing, which cannot tell the causes apart and
-# cannot see a hole before the first or after the last delivered sample.
+# generation gaps), is read with `TelemetryCore.read_table`. The producer
+# states what a consumer needs to declare the record: the sampling step (the
+# sample period), the origin of the payload, and every hole by its rows, those
+# before the first and after the last delivered sample included. The series
+# therefore declares its step, an observation span from the payload origin to
+# the last row the table or a delivered batch covers, and the holes as gaps of
+# kind "gap". The gaps detected from the sample spacing within that span are
+# the same holes, without their causes.
 #
 # `descriptor.toml` is the run's identity (run, producer version and code
 # identity, configuration hash, seed, product checksums);
@@ -143,46 +147,49 @@ if !isempty(feed)
     println("holes.csv settled to the same ", nrow(holes), " holes: ", settled)
 end
 
-# Gaps of a series lie inside its record: the holes before the first and after
-# the last delivered sample are reported, not declared. The spacing of the
-# samples finds the holes inside, adjacent holes merged, without their causes.
+# The record runs from the payload origin (row 1, time zero) to the last row
+# the table or a delivered batch covers: up to there every payload row is
+# either delivered or listed, so the holes before the first and after the last
+# delivered sample are declared like those between. The spacing of the samples,
+# measured on the sampling step within that span, finds the same holes,
+# adjacent ones merged, without their causes.
 first_row, last_row = times[1] ÷ period_ms + 1, times[end] ÷ period_ms + 1
-inside = (holes.RowFirst .> first_row) .& (holes.RowLast .< last_row)
-outside = causes[.!inside]
-println(length(outside), " holes outside the delivered span: ",
+end_row = max(last_row, maximum(holes.RowLast; init = last_row))
+span = (0, end_row * period_ms)
+outside = causes[(holes.RowLast .< first_row) .| (holes.RowFirst .> last_row)]
+println(length(outside), " holes before the first or after the last delivered sample: ",
     join(["$(count(==(c), outside)) $c" for c in sort(unique(outside))], ", "))
 declared = [(start = (a - 1) * period_ms, stop = b * period_ms, kind = "gap",
                 source = "masks/gaps.csv")
-            for (a, b) in zip(holes.RowFirst[inside], holes.RowLast[inside])]
+            for (a, b) in zip(holes.RowFirst, holes.RowLast)]
 merged = Tuple{Int, Int}[]
-for (a, b) in sort(collect(zip(holes.RowFirst[inside], holes.RowLast[inside])))
-    if !isempty(merged) && a == merged[end][2] + 1
-        merged[end] = (merged[end][1], b)
+for (a, b) in sort(collect(zip(holes.RowFirst, holes.RowLast)))
+    if !isempty(merged) && a <= merged[end][2] + 1
+        merged[end] = (merged[end][1], max(merged[end][2], b))
     else
         push!(merged, (a, b))
     end
 end
 spacing = quantized_series(
     RawSeries(values, times, :millisecond, nothing, PreparationRecord(run_dir)),
-    0; detect = :cadence, cadence = period_ms)
-spacing_rows = [((a - 1) ÷ period_ms + 2, b ÷ period_ms) for (a, b) in spacing.gaps]
+    0; step = period_ms, span)
+spacing_rows = [(fld(a - 1, period_ms) + 2, b ÷ period_ms) for (a, b) in spacing.gaps]
 println(length(spacing_rows), " gaps from the sample spacing, equal to the ",
-    count(inside), " declared holes inside the span with adjacent holes merged: ",
-    spacing_rows == merged)
+    nrow(holes), " declared holes with adjacent holes merged: ", spacing_rows == merged)
 
 # --- a series with the mission's gaps --------------------------------------------
 # The delivered flag series as recorded, and a random walk masked with the same
 # availability: both carry the declared holes, the second has dynamics.
 flag = quantized_series(
     RawSeries(values, times, :millisecond, nothing, PreparationRecord(run_dir)),
-    0; detect = :cadence, cadence = period_ms, declared = declared)
+    0; step = period_ms, span, declared = declared)
 println("flag series: ", flag)
 rng = StableRNG(7)
 walk = round.(random_walk(rng, length(values)); digits = 2)
 signal = quantized_series(
     RawSeries(Vector{Union{Missing, Float64}}(walk), times,
         :millisecond, nothing, PreparationRecord("random walk on the mission's availability")),
-    2; detect = :cadence, cadence = period_ms, declared = declared)
+    2; step = period_ms, span, declared = declared)
 println("masked walk:  ", signal)
 table = gap_table(signal)
 println("longest gaps [ms]: ", [(g.start, g.stop, g.length) for g in first(table, 3)])
@@ -198,13 +205,13 @@ end
 
 # --- collections that name their source ----------------------------------------------
 # One collection on the elapsed axis (milliseconds from the payload origin) and
-# one on the index axis. The series file holds every payload row from the first
-# to the last delivered sample, the rows of the holes as missing values, so the
-# index axis is the payload row (counted from the first delivered row) and the
-# declared holes stay gaps, of kind "gap", on both. The collection contract
-# (provenance schema 5, source summary, gap kinds, record structure, per-class
-# partitions) is asserted, so that a change of the producer that breaks it
-# fails here.
+# one on the index axis. The series file holds every payload row of the record,
+# the rows of the holes as missing values, so the index axis is the payload row
+# (counted from the first delivered row) and the declared holes stay gaps, of
+# kind "gap", on both. The collection contract (provenance schema 6, source
+# summary, declared step and span, gap kinds, record structure, per-class
+# partitions, admissible starts) is asserted, so that a change of the producer
+# that breaks it fails here.
 "assert one clause of the collection contract, naming it when it fails"
 function contract(ok::Bool, clause::AbstractString)
     ok || error("collection contract broken: $clause")
@@ -212,15 +219,15 @@ end
 
 mktempdir() do dir
     row(t) = t ÷ period_ms + 1
-    rows = row(first(times)):row(last(times))
+    rows = 1:end_row
     full = Vector{Union{Missing, Float64}}(missing, length(rows))
-    full[row.(times) .- first(rows) .+ 1] .= walk
+    full[row.(times)] .= walk
     csv = joinpath(dir, "masked_walk.csv")
     CSV.write(csv, DataFrame(time_ms = (rows .- 1) .* period_ms, value = full))
     holes_toml = joinpath(dir, "holes.toml")
     open(
         io -> TOML.print(io,
-            Dict("kind" => "gap", "source" => "masks/gaps.csv",
+            Dict("span" => collect(span), "kind" => "gap", "source" => "masks/gaps.csv",
                 "intervals" => [[g.start, g.stop] for g in declared])),
         holes_toml,
         "w")
@@ -234,6 +241,7 @@ mktempdir() do dir
                         Dict("path" => csv, "format" => "csv", "value_column" => "value",
                             "time_column" => "time_ms", "time_unit" => "millisecond",
                             "epoch_unit" => "millisecond", "time_axis" => axis,
+                            "sampling_step" => period_ms,
                             "source_descriptor" => descriptor_path),
                     "gaps" => Dict("declared" => holes_toml, "detect" => "cadence",
                         "cadence" => period_ms),
@@ -253,7 +261,7 @@ mktempdir() do dir
 
     descriptor = TOML.parsefile(descriptor_path)
     for c in (ce, ci)
-        contract(c.metadata["schema"] == "waitingtimes-provenance/5", "schema 5")
+        contract(c.metadata["schema"] == "waitingtimes-provenance/6", "schema 6")
         contract(read(joinpath(c.dir, "source.toml")) == read(descriptor_path),
             "source.toml is the run's descriptor.toml")
         summary = WaitingTimes.source_summary(c)
@@ -274,19 +282,47 @@ mktempdir() do dir
             nrow(gaps) == length(merged) && all(==("gap"), gaps.kind) &&
                 all(==("masks/gaps.csv"), gaps.source),
             "the holes are the gaps, of kind gap")
+        # every lost row is listed, so no gap is left to the spacing; a hole at
+        # either end of the span bounds no segment on that side
+        series = c.metadata["series"]
+        step, record_span = series["sampling_step"], series["span"]
+        contract(series["sampling_step_declared"] && series["span_declared"],
+            "the sampling step and the observation span are declared")
+        segments = CSV.read(joinpath(c.dir, "segments.csv"), DataFrame)
+        at_ends = (minimum(gaps.start; init = typemax(Int)) == record_span[1]) +
+                  (maximum(gaps.stop; init = typemin(Int)) == record_span[2])
         contract(
-            length(WaitingTimes.segment_lengths(c)) == nrow(gaps) + 1 &&
+            nrow(segments) == nrow(gaps) + 1 - at_ends &&
                 sum(WaitingTimes.segment_lengths(c)) == c.n_observed,
             "segments")
-        contract(WaitingTimes.record_length(c) == length(rows), "record length in payload rows")
+        contract(segments.positions == segments.length,
+            "every instant of the sampling lattice in a segment holds a sample")
+        contract(WaitingTimes.record_length(c) == last_row - first_row + 1,
+            "record length in payload rows, first to last delivered")
+        # the number of starts from which a wait is observable without crossing
+        # a hole follows from the segments
+        ks = step .* [1, 10, 1000]
+        contract(
+            admissible_starts(load_series(c), ks; mode = :exact) ==
+            [sum(max.(segments.positions .- k ÷ step, 0)) for k in ks],
+            "admissible starts of the exact convention")
         for δ in (0.5, 5.0)
             d = distribution(c, δ)
             cc = WaitingTimes.class_counts(c, δ)
             ch = WaitingTimes.censoring_histogram(c, δ)
             contract(cc.exact .+ cc.gap_crossing == WaitingTimes.counts(d), "per-class counts")
             contract(sum(ch.count) == d.n_right_censored, "censoring histogram")
+            contract(all(iszero, ch.lower .% step), "censoring times on the sampling lattice")
         end
     end
+    contract(
+        ce.metadata["series"]["sampling_step"] == period_ms &&
+            ce.metadata["series"]["span"] == collect(span),
+        "elapsed axis: the sample period and the span from the payload origin")
+    contract(
+        ci.metadata["series"]["sampling_step"] == 1 &&
+            ci.metadata["series"]["span"] == [2 - first_row, end_row - first_row + 2],
+        "index axis: the payload row is the lattice, the span covers the rows of the record")
     contract(ci.time_axis === :index && isfile(joinpath(ci.dir, "gaps_original.csv")),
         "index axis with the gaps of the original clock")
     contract(distribution(ce, 5.0).n_gap_crossing == distribution(ci, 5.0).n_gap_crossing,

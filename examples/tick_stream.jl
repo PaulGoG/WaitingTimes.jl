@@ -29,9 +29,9 @@
 # (`follow_source`). It declares the closures as gaps of kind "session" and
 # generates one collection on the elapsed axis (exchange time in
 # nanoseconds) and one on the index axis (trade count). It then asserts the
-# collection contract (provenance schema 5, source summary, gap kinds,
-# record structure, per-class partitions); a producer change that breaks it
-# fails here. With raw session files as arguments the ticks
+# collection contract (provenance schema 6, source summary, observation span,
+# gap kinds, record structure, per-class partitions); a producer change that
+# breaks it fails here. With raw session files as arguments the ticks
 # come from `replay_source(files; pace = :max)`, with `--follow` from
 # `follow_source(dir; session)`, and only the online check runs.
 include(joinpath(@__DIR__, "activate.jl"))
@@ -227,13 +227,20 @@ mktempdir() do dir
     tick_file = joinpath(dir, SYMBOL * ".csv")
     CSV.write(tick_file, trades_table(corpus))
 
+    # The calendar is declared: the closures between the sessions, of kind
+    # "session", inside an observation span that opens with the first session and
+    # ends with the last print, where this tape stops. A declared closure keeps
+    # its extent; the spacing rule then measures only the silence of the open
+    # market, and a minute of it would mark an outage of the feed.
     closures = [(start = sessions[k][2], stop = sessions[k + 1][1], kind = "session",
                     source = "provider_spec(alpaca).regular_session")
                 for k in 1:(length(sessions) - 1)]
+    span = [first(first(sessions)), last(corpus).time_ns + 1]
     open(joinpath(dir, "closures.toml"), "w") do io
         TOML.print(io,
-            Dict("gaps" => [Dict("start" => c.start, "stop" => c.stop,
-                 "kind" => c.kind, "source" => c.source) for c in closures]))
+            Dict("span" => span,
+                "gaps" => [Dict("start" => c.start, "stop" => c.stop,
+                     "kind" => c.kind, "source" => c.source) for c in closures]))
     end
     collections = Dict{String, Any}()
     for axis in ("elapsed", "index")
@@ -262,7 +269,8 @@ mktempdir() do dir
 
     # the collection contract
     for c in (ce, ci)
-        contract(c.metadata["schema"] == "waitingtimes-provenance/5", "schema 5")
+        contract(c.metadata["schema"] == "waitingtimes-provenance/6", "schema 6")
+        contract(c.metadata["series"]["span_declared"], "the observation span is declared")
         summary = WaitingTimes.source_summary(c)
         contract(summary !== nothing && summary.producer == "MarketTickStreamer",
             "source summary names MarketTickStreamer")
@@ -292,6 +300,16 @@ mktempdir() do dir
     gaps_e = CSV.read(joinpath(ce.dir, "gaps.csv"), DataFrame)
     contract(nrow(gaps_e) == length(closures) && all(==("session"), gaps_e.kind),
         "closures are the session gaps of the elapsed axis")
+    contract(
+        gaps_e.start == [c.start for c in closures] &&
+            gaps_e.stop == [c.stop for c in closures],
+        "a declared closure keeps the extent of the calendar under detection")
+    contract(ce.metadata["series"]["span"] == span, "the span of the elapsed axis")
+    segments_e = CSV.read(joinpath(ce.dir, "segments.csv"), DataFrame)
+    contract(
+        segments_e.start == first.(sessions) &&
+            segments_e.stop[1:(end - 1)] == last.(sessions)[1:(end - 1)],
+        "the segments of the elapsed axis are the sessions, from open to close")
     contract(ci.time_axis === :index && ci.n_gaps == 0, "closures close on the index axis")
     original = CSV.read(joinpath(ci.dir, "gaps_original.csv"), DataFrame)
     contract(original.kind == gaps_e.kind && original.start == gaps_e.start,
