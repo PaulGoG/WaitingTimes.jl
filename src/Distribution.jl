@@ -7,24 +7,25 @@ Empirical distribution of the waiting times of one series at one threshold:
 sorted support, counts, probability mass and cumulative distribution, together
 with the accounting of every candidate index. In `:elapsed` mode (the
 convention of the original analysis) every observed passage contributes; in
-`:exact` mode only passages without an intervening gap do. Under a `horizon`
-``H`` the waits known to exceed ``H`` are counted as right-censored, so the
-support ends at ``H``: in `:elapsed` mode every wait longer than ``H``, the time
-across a gap counting as elapsed; in `:exact` mode an exact wait longer than
-``H``, and a gap-crossing one only when the last observation before its gap
-lies at least ``H`` after the index (otherwise the passage may lie in the gap
-within ``H``, and the wait stays gap-crossing). The rule takes a passage to be
-possible at every time unit of a gap, as the lower bounds of
-[`classify`](@ref) do: on a time axis whose sampling step exceeds one unit, or
-before a declared gap that starts after the last observation, a wait whose
-first possible passage on the sampling grid lies beyond ``H`` stays
-gap-crossing. `n_right_censored` also counts the indices without an observed
-passage. Without a horizon the distribution and the histogram of
+`:exact` mode only the waits that end within the stretch of observed time
+holding the index do ([`classify`](@ref)). Under a `horizon` ``H`` the waits
+known to exceed ``H`` are counted as right-censored, so the support ends at
+``H``: in `:elapsed` mode every wait longer than ``H``, the time across a gap
+counting as elapsed; in `:exact` mode an exact wait longer than ``H``, and a
+gap-crossing one only when its smallest possible value, ``C_n + Δ_b``, exceeds
+``H``, with ``C_n`` the elapsed time to the end of the stretch of observed time
+that holds the index and ``Δ_b`` the declared sampling step (one time unit
+without one); otherwise the passage may lie in the gap within ``H``, and the
+wait stays gap-crossing. `n_right_censored` also counts the indices without an
+observed passage. Without a horizon the distribution and the histogram of
 [`censoring_counts`](@ref) form a right-censored sample: in `:elapsed` mode the
-indices without an observed passage are censored at ``t_N - t_n``, in `:exact`
-mode the gap-crossing and right-censored ones at the end of the stretch observed
-before their first gap; an estimator treats the waits censored by a horizon as
-censored at ``H``.
+indices without an observed passage are censored at the elapsed time to the
+last observable instant of the record (on an event-driven record with a
+declared observation span the declared end, not the last event), in `:exact`
+mode the gap-crossing and
+right-censored ones at the end of the stretch of observed time that holds
+them; an estimator treats the waits censored by a horizon as censored at
+``H``.
 
 $(TYPEDFIELDS)
 """
@@ -67,7 +68,8 @@ $(TYPEDSIGNATURES)
 Empirical distribution of the waiting times `τ` (as returned by
 [`waiting_times`](@ref)) of `s` at `δ`; other vectors are outside its domain
 (every `τ[n]` is zero or `t_m - t_n` for an observation `m` after `n`). `mode = :elapsed` counts every observed
-passage; `mode = :exact` keeps only passages without an intervening gap. With
+passage; `mode = :exact` keeps only the waits that end within the stretch of
+observed time holding the index (the exact class of [`classify`](@ref)). With
 `horizon = H` (in the time unit of `s`) the waits known to exceed `H` are
 counted as right-censored, as [`WaitingTimeDistribution`](@ref) states for each
 mode, which reproduces the snapshot of an [`OnlineWaitingTimes`](@ref)
@@ -127,22 +129,25 @@ end
 """
 Refuse classes other than those [`classify`](@ref) gives `τ` on `s` at the
 candidate indices `1:N-1`: right-censored exactly where `τ` is zero,
-gap-crossing where a gap starts after `t_n` and before `t_n + τ[n]`, exact
-otherwise. One pass over the indices and the gaps, both sorted.
+gap-crossing where `τ[n]` exceeds the horizon ``C_n`` of the index (the elapsed
+time to the end of the stretch of observed time that holds `t_n`), exact
+otherwise. A waiting time that is negative or reaches beyond the last
+observation belongs to no index of `s` and is refused as well. One pass over
+the stretches and the indices.
 """
 function check_classes(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
         s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
-    times, gaps = s.times, s.gaps
-    g = 1
+    C = stretch_horizons(s)
+    times = s.times
+    t_last = last(times)
     for n in 1:(length(τ) - 1)
-        t_n = times[n]
-        while g <= length(gaps) && first(gaps[g]) <= t_n   # first gap starting after t_n
-            g += 1
-        end
-        # first(gaps[g]) - t_n is positive and within the record, so it cannot wrap
+        # the record fits the time type, so the difference cannot wrap
+        0 <= τ[n] <= t_last - times[n] || throw(ArgumentError(
+            "waiting time $(τ[n]) of index $n is not one of the series: the last " *
+            "observation lies $(t_last - times[n]) after it",
+        ))
         expected = τ[n] == 0 ? CLASS_RIGHT_CENSORED :
-                   g <= length(gaps) && first(gaps[g]) - t_n < τ[n] ? CLASS_GAP_CROSSING :
-                   CLASS_EXACT
+                   τ[n] > C[n] ? CLASS_GAP_CROSSING : CLASS_EXACT
         class[n] == expected || throw(ArgumentError(
             "class $(Int(class[n])) of index $n disagrees with its waiting time " *
             "$(τ[n]) on the series, which is of class $(Int(expected))",
@@ -155,18 +160,15 @@ end
 function censor_beyond(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
         s::QuantizedSeries{Tv, Tt}, horizon::Integer, mode::Symbol) where {Tv, Tt}
     censored = Vector{UInt8}(class)
-    times = s.times
-    starts = first.(s.gaps)
+    C = mode === :exact ? stretch_horizons(s) : Tt[]
+    Δ = bound_step(s)
     for n in 1:(length(τ) - 1)
         τ[n] > horizon || continue
         if mode === :exact && class[n] == CLASS_GAP_CROSSING
             # the passage may lie in the gap: the wait exceeds the horizon only when
-            # the observations before the gap already span it (the lower bound of
-            # `classify`)
-            # a gap follows t_n: the classes have passed `check_classes`
-            t_n = times[n]
-            g = searchsortedfirst(starts, t_n + one(Tt))
-            last_observation_before(times, starts[g]) - t_n >= horizon || continue
+            # its smallest possible value C_n + Δ_b does; widened, so that the sum
+            # cannot wrap
+            widen(C[n]) + widen(Δ) > horizon || continue
         end
         censored[n] = CLASS_RIGHT_CENSORED
     end
@@ -217,42 +219,39 @@ $(TYPEDSIGNATURES)
 Histogram of the censoring times of the candidate indices (`1:N-1`) of `s` that
 the distribution of `mode` does not count, so that the distribution and the
 histogram form a right-censored sample. In `:elapsed` mode these are the indices
-without an observed passage, censored at the elapsed time to the end of the
-record, ``t_N - t_n``, whatever the gaps. In `:exact` mode they are the
-gap-crossing and the right-censored indices, censored at the end of the stretch
-observed before the first gap after the index, one time unit before the gap
-starts (or at ``t_N - t_n`` without a later gap): an exact wait is one that ends
-within that stretch, given that the record is complete outside its gaps, as the
-classes assume. For a gap that starts one unit after an observation, as every
-detected gap does, the censoring time is the lower bound of [`classify`](@ref);
-for a declared gap that starts later it is longer. A Kaplan–Meier estimate needs
-censoring times independent of the waits: in `:elapsed` mode on a regular
-sampling grid (the end of an event-driven record is an event); in `:exact` mode
-when, in addition, the gaps depend neither on the values nor on the times of the
-observations and the law of the wait does not change with the position of the
-index relative to the gaps. Gaps detected from the spacing of an event-driven
-record, pruning that keeps the slot and a wait law that follows a schedule of
-gaps break it, whatever censoring time is computed from the record; the bounds
-of [`classify`](@ref) remain valid there (Pipeline page).
-Returns the distinct times in increasing order and their counts. Another `mode`
-is refused with an `ArgumentError`.
+without an observed passage, censored at the elapsed time to the last
+observable instant of the record, the last instant of its last stretch of
+observed time, whatever the gaps between: ``t_N - t_n`` without a declared
+observation span, and on an event-driven record with a declared span the time
+to the declared end, not to the last event. In `:exact` mode they are the
+gap-crossing and the right-censored indices, censored at ``C_n``, the elapsed
+time to the end of the stretch of observed time that holds the index, the lower
+bound of [`classify`](@ref): an exact wait is one that ends within that
+stretch, given that the record is complete outside its gaps, as the gap list
+asserts. A Kaplan–Meier estimate needs censoring times independent of the
+waits: in `:elapsed` mode on a regular sampling grid or a declared record end;
+in `:exact` mode when, in addition, the gaps depend neither on the values nor
+on the times of the observations and the law of the wait does not change with
+the position of the index relative to the gaps. A detected gap on an
+event-driven record is an inference from silence whose start follows the last
+event, and so depends on the times of the observations; pruning that keeps the
+slot and a wait law that follows a schedule of gaps break the condition
+likewise, whatever censoring time is computed from the record. The bounds of
+[`classify`](@ref) remain valid there (Pipeline page). Returns the distinct
+times in increasing order and their counts. Another `mode` is refused with an
+`ArgumentError`.
 """
 function censoring_counts(class::AbstractVector{UInt8},
         s::QuantizedSeries{Tv, Tt}, mode::Symbol) where {Tv, Tt}
     times = s.times
-    starts = first.(s.gaps)
     candidates = 1:(length(class) - 1)
-    # end of the stretch observed before the first gap after t_n; the gap starts after
-    # t_n, so the difference is at least zero and within the record
-    function stretch_end(n)
-        g = searchsortedfirst(starts, times[n] + one(Tt))
-        return g <= length(starts) ? (starts[g] - times[n]) - one(Tt) :
-               times[end] - times[n]
-    end
     bounds = if mode === :exact
-        Tt[stretch_end(n) for n in candidates if class[n] != CLASS_EXACT]
+        C = stretch_horizons(s)
+        Tt[C[n] for n in candidates if class[n] != CLASS_EXACT]
     elseif mode === :elapsed
-        Tt[times[end] - times[n] for n in candidates if class[n] == CLASS_RIGHT_CENSORED]
+        # last instant of the observable set; every candidate lies at or before it
+        e_last = last(stretches(s)).last
+        Tt[e_last - times[n] for n in candidates if class[n] == CLASS_RIGHT_CENSORED]
     else
         throw(ArgumentError("mode must be :elapsed or :exact, got :$mode"))
     end

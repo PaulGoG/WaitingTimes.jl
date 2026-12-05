@@ -39,12 +39,13 @@ end
           h.gap_sources == ["masks/gaps.csv"]
     @test length(s.record.steps) == 1 && h.record.steps[end].op === :declare_gaps
 
-    # a declared gap absorbs the detected gap it overlaps (sample period 250)
+    # a declared gap keeps its extent; the detected gap it overlaps is cut around it
+    # and the part outside stays detected (sample period 250)
     t = [0, 250, 1000, 1250]
     d = QuantizedSeries([1.0, 2.0, 3.0, 4.0], 0; times = t, cadence = 250)
     @test d.gaps == [(251, 1000)]
     g = declare_gaps(d, [(500, 1000)]; kind = "gap", source = "masks/gaps.csv")
-    @test g.gaps == [(251, 1000)] && g.gap_kinds == ["gap"]
+    @test g.gaps == [(251, 500), (500, 1000)] && g.gap_kinds == ["detected", "gap"]
 
     base = QuantizedSeries(Int32[1, 2], [1, 10], 0)
     touching = declare_gaps(base,
@@ -58,31 +59,35 @@ end
           overlapping.gap_sources == ["a;b"]
     same = declare_gaps(base, [(2, 5), (5, 10)]; kind = "hole")
     @test same.gaps == [(2, 10)] && same.gap_kinds == ["hole"]
-    # two holes inside one detected gap [2, 8): absorbed, they touch and are one gap of
-    # their kind; holes of two kinds stay two gaps. Merging again changes neither
+    # two holes inside one detected gap [2, 8): each keeps its extent and the three
+    # parts of the detected gap around them stay detected, whatever the kinds of the
+    # holes. Merging again changes neither
     wide = QuantizedSeries(
         Union{Missing, Float64}[1.0, missing, missing, missing, missing, missing, missing,
             2.0], 0)
     @test wide.gaps == [(2, 8)] && wide.gap_kinds == ["detected"]
     joined = declare_gaps(wide, [(3, 5), (6, 7)]; kind = "hole")
-    @test joined.gaps == [(2, 8)] && joined.gap_kinds == ["hole"]
+    @test joined.gaps == [(2, 3), (3, 5), (5, 6), (6, 7), (7, 8)] &&
+          joined.gap_kinds == ["detected", "hole", "detected", "hole", "detected"]
     mixed = declare_gaps(wide,
         [(start = 3, stop = 5, kind = "hole", source = "a"),
             (start = 6, stop = 7, kind = "session", source = "b")])
-    @test mixed.gaps == [(2, 6), (6, 8)] && mixed.gap_kinds == ["hole", "session"]
-    # one declaration across two detected gaps absorbs both. Across three detected gaps,
-    # two declarations: the space between them goes to the earlier, the first extends
-    # to the start of the first detected gap, the last to the stop of the last
+    @test mixed.gaps == joined.gaps &&
+          mixed.gap_kinds == ["detected", "hole", "detected", "session", "detected"]
+    # one declaration across two detected gaps cuts both; two declarations across three
+    # detected gaps leave the detected parts before, between and after them
     two = QuantizedSeries(Int32[1, 2], [1, 20], 0; gaps = [(2, 6), (8, 12)],
         gap_kinds = ["detected", "detected"])
     across = declare_gaps(two, [(4, 10)]; kind = "hole")
-    @test across.gaps == [(2, 12)] && across.gap_kinds == ["hole"]
+    @test across.gaps == [(2, 4), (4, 10), (10, 12)] &&
+          across.gap_kinds == ["detected", "hole", "detected"]
     three = QuantizedSeries(Int32[1, 2], [1, 20], 0; gaps = [(2, 6), (8, 12), (13, 16)],
         gap_kinds = ["detected", "detected", "detected"])
     spread = declare_gaps(three,
         [(start = 4, stop = 10, kind = "hole", source = "a"),
             (start = 11, stop = 14, kind = "session", source = "b")])
-    @test spread.gaps == [(2, 11), (11, 16)] && spread.gap_kinds == ["hole", "session"]
+    @test spread.gaps == [(2, 4), (4, 10), (10, 11), (11, 14), (14, 16)] &&
+          spread.gap_kinds == ["detected", "hole", "detected", "session", "detected"]
     for merged in (joined, mixed, across, spread)
         @test WT.merge_gaps(WT.gap_entries(merged)) == WT.gap_entries(merged)
     end
@@ -120,21 +125,32 @@ end
     @test sampling_step(contiguous) == 1 && record_length(contiguous) == 4
     @test observed_mask(contiguous) == trues(4) && segment_lengths(contiguous) == [4]
     @test only(segment_table(contiguous)) ==
-          (start = 1, stop = 5, length = 4, kind_before = "", kind_after = "")
+          (start = 1, stop = 5, length = 4, positions = 4, kind_before = "",
+        kind_after = "")
 
     s = declare_gaps(
         QuantizedSeries([1.0, 2.0, 3.0, 4.0, 5.0], 0; times = [0, 250, 500, 1500, 1750],
             cadence = 250),
         [(750, 1500)]; kind = "hole", source = "holes.csv")
-    @test s.gaps == [(501, 1500)] && s.gap_kinds == ["hole"]
+    @test s.gaps == [(501, 750), (750, 1500)] && s.gap_kinds == ["detected", "hole"]
     @test sampling_step(s) == 250 && record_length(s) == 8
     @test observed_mask(s) == BitVector([1, 1, 1, 0, 0, 0, 1, 1])
     @test segment_lengths(s) == [3, 2] && sum(segment_lengths(s)) == length(s)
     segments = segment_table(s)
+    # without a declared step the positions of a segment are its time units
     @test segments[1] ==
-          (start = 0, stop = 501, length = 3, kind_before = "", kind_after = "hole")
+          (start = 0, stop = 501, length = 3, positions = 501, kind_before = "",
+        kind_after = "detected")
     @test segments[2].kind_before == "hole" && segments[2].kind_after == ""
-    @test length(segments) == length(gap_table(s)) + 1
+    @test length(segments) == 2 && length(gap_table(s)) == 2
+    # with the step declared they are its samples, and the weight of the :exact
+    # convention follows from them
+    r = QuantizedSeries([1.0, 2.0, 3.0, 4.0, 5.0], 0; times = [0, 250, 500, 1500, 1750],
+        cadence = 250, step = 250)
+    @test sampling_step(r) == 250 && r.gaps == [(501, 1500)]
+    @test [(g.start, g.stop, g.length, g.positions) for g in segment_table(r)] ==
+          [(0, 501, 3, 3), (1500, 1751, 2, 2)]
+    @test WT.admissible_starts(r, 250 .* (1:3); mode = :exact) == [3, 1, 0]
     w(k) = sum(max(L - k, 0) for L in segment_lengths(s))
     @test w(0) == length(s) && w(1) == 3 && w(3) == 0
     @test_throws ArgumentError observed_mask(
@@ -244,7 +260,7 @@ end
         CSV.write(csv, DataFrame(t = 1:n, x = x))
         h = run_pipeline(axis_config(dir, csv, "elapsed"))
         c = load_collection(h.dir)
-        @test c.metadata["schema"] == "waitingtimes-provenance/5"
+        @test c.metadata["schema"] == "waitingtimes-provenance/6"
         for δ in ("0", "1", "2")
             d = distribution(c, δ)
             cc = WaitingTimes.class_counts(c, δ)

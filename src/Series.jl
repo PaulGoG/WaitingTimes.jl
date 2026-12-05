@@ -77,14 +77,25 @@ const GAP_KINDS = ("detected", "declared", "hole", "gap", "session")
     QuantizedSeries{Tv<:Integer,Tt<:Integer}
 
 Scalar series on the decimal integer grid with an explicit time axis and an
-explicit list of data gaps. Gaps are intervals `[start, stop)` of the time
-axis that contain no observation; they are diagnostics for the analyst and
-never alter a waiting time (elapsed-time semantics, as in the original
-analysis). Every gap carries its kind (one of [`GAP_KINDS`](@ref), or several
-joined by `+`) and the source it was declared from. Times strictly increase, and
-the record spans at most `typemax(Tt)`, so that every waiting time fits the time
-type; a series outside either rule, or with `Bool` values or times, is refused
-with an `ArgumentError`.
+explicit list of data gaps. Gaps are intervals `[start, stop)` of the
+observation span that contain no observation; they are diagnostics for the
+analyst and never alter a waiting time (elapsed-time semantics, as in the
+original analysis). Every gap carries its kind (one of [`GAP_KINDS`](@ref), or
+several joined by `+`) and the source it was declared from. Times strictly
+increase, and the record spans at most `typemax(Tt)`, so that every waiting time
+fits the time type; a series outside either rule, or with `Bool` values or
+times, is refused with an `ArgumentError`.
+
+Two declarations describe how the source was observed. A sampling `step` ``Δ``
+states that every sample of the source, observed or not, lies on the lattice
+``t_1 + Δ\\mathbb{Z}``; every spacing of the times must then be a multiple of
+``Δ``. Without it every time unit may hold a sample. An observation `span`
+`[start, stop)` states the interval over which the source was observed; it
+holds every observation and every gap, and its length must fit `Tt`. Without it
+the span runs from the first observation to one time unit after the last. The
+two declarations fix the stretches of observed time that bound the waiting
+times ([`classify`](@ref)) and the starts from which a wait is observable
+([`admissible_starts`](@ref)).
 
 $(TYPEDFIELDS)
 """
@@ -93,7 +104,7 @@ struct QuantizedSeries{Tv <: Integer, Tt <: Integer}
     values::Vector{Tv}
     "observation times, strictly increasing"
     times::Vector{Tt}
-    "sorted, disjoint gap intervals `[start, stop)` inside the record"
+    "sorted, disjoint gap intervals `[start, stop)` inside the observation span"
     gaps::Vector{Tuple{Tt, Tt}}
     "kind of each gap (see [`GAP_KINDS`](@ref))"
     gap_kinds::Vector{String}
@@ -107,11 +118,25 @@ struct QuantizedSeries{Tv <: Integer, Tt <: Integer}
     epoch::Union{Nothing, DateTime}
     "provenance of the series"
     record::PreparationRecord
+    "declared sampling step: every sample of the source, observed or not, lies on `times[1] + step·ℤ`; `nothing` when none is declared"
+    step::Union{Nothing, Tt}
+    "declared observation span `[start, stop)`, the interval over which the source was observed; `nothing` for the default, from the first observation to one time unit after the last"
+    span::Union{Nothing, Tuple{Tt, Tt}}
 
     function QuantizedSeries{Tv, Tt}(values::Vector{Tv}, times::Vector{Tt},
             gaps::Vector{Tuple{Tt, Tt}}, gap_kinds::Vector{String},
             gap_sources::Vector{String}, digits::Integer, time_unit::Symbol,
             epoch::Union{Nothing, DateTime}, record::PreparationRecord) where {
+            Tv <: Integer, Tt <: Integer}
+        return QuantizedSeries{Tv, Tt}(values, times, gaps, gap_kinds, gap_sources, digits,
+            time_unit, epoch, record, nothing, nothing)
+    end
+
+    function QuantizedSeries{Tv, Tt}(values::Vector{Tv}, times::Vector{Tt},
+            gaps::Vector{Tuple{Tt, Tt}}, gap_kinds::Vector{String},
+            gap_sources::Vector{String}, digits::Integer, time_unit::Symbol,
+            epoch::Union{Nothing, DateTime}, record::PreparationRecord,
+            step::Union{Nothing, Tt}, span::Union{Nothing, Tuple{Tt, Tt}}) where {
             Tv <: Integer, Tt <: Integer}
         length(values) == length(times) || throw(DimensionMismatch(
             "values ($(length(values))) and times ($(length(times))) differ in length",
@@ -135,13 +160,40 @@ struct QuantizedSeries{Tv <: Integer, Tt <: Integer}
                 "the record spans $(widen(last(times)) - first(times)) time units, " *
                 "beyond typemax($Tt) = $(typemax(Tt))",
             ))
-        validate_gaps(gaps, times)
+        if step !== nothing
+            step >= 1 ||
+                throw(ArgumentError("the sampling step must be at least 1, got $step"))
+            for i in 2:length(times)
+                # within the record, which fits Tt: the spacing cannot wrap
+                rem(times[i] - times[i - 1], step) == 0 || throw(ArgumentError(
+                    "the spacing between t[$(i - 1)] = $(times[i - 1]) and t[$i] = " *
+                    "$(times[i]) is not a multiple of the sampling step $step",
+                ))
+            end
+        end
+        if span === nothing
+            first_instant, last_instant = first(times), last(times)
+        else
+            a, b = span
+            a <= first(times) || throw(ArgumentError(
+                "the observation span [$a, $b) starts after the first observation at $(first(times))",
+            ))
+            b > last(times) || throw(ArgumentError(
+                "the observation span [$a, $b) does not hold the last observation at $(last(times))",
+            ))
+            Base.Checked.sub_with_overflow(b, a)[2] && throw(ArgumentError(
+                "the observation span [$a, $b) spans $(widen(b) - a) time units, " *
+                "beyond typemax($Tt) = $(typemax(Tt))",
+            ))
+            first_instant, last_instant = a, b - one(Tt)
+        end
+        validate_gaps(gaps, times, first_instant, last_instant)
         length(gap_kinds) == length(gaps) == length(gap_sources) || throw(DimensionMismatch(
             "$(length(gaps)) gaps with $(length(gap_kinds)) kinds and $(length(gap_sources)) sources",
         ))
         foreach(check_gap_kind, gap_kinds)
         return new{Tv, Tt}(values, times, gaps, gap_kinds, gap_sources,
-            check_digits(digits), time_unit, epoch, record)
+            check_digits(digits), time_unit, epoch, record, step, span)
     end
 end
 
@@ -154,12 +206,15 @@ function check_gap_kind(kind::AbstractString)
     return kind
 end
 
-function validate_gaps(gaps::AbstractVector{Tuple{Tt, Tt}}, times::AbstractVector{Tt}) where {Tt}
-    t_first, t_last = first(times), last(times)
+"gaps non-empty, sorted, disjoint, free of observations and inside the span `[first_instant, last_instant]`"
+function validate_gaps(gaps::AbstractVector{Tuple{Tt, Tt}}, times::AbstractVector{Tt},
+        first_instant::Tt, last_instant::Tt) where {Tt}
     for (k, (a, b)) in enumerate(gaps)
         a < b || throw(ArgumentError("gap $k has start $a >= stop $b"))
-        (a >= t_first && b <= t_last) ||
-            throw(ArgumentError("gap $k [$a, $b) lies outside the record [$t_first, $t_last]"))
+        # b > a, so b - 1 cannot wrap
+        (a >= first_instant && b - one(Tt) <= last_instant) || throw(ArgumentError(
+            "gap $k [$a, $b) lies outside the observation span [$first_instant, $last_instant]",
+        ))
         k > 1 && a < gaps[k - 1][2] &&
             throw(ArgumentError("gap $k [$a, $b) overlaps or precedes gap $(k - 1)"))
         i = searchsortedfirst(times, a)
@@ -174,8 +229,10 @@ end
 $(TYPEDSIGNATURES)
 
 Series from grid integers and times. `gaps` default to none; their kinds
-default to `"declared"` and their sources to empty. `time_unit` defaults to
-`:sample`.
+default to `"declared"` and their sources to empty; every gap lies inside the
+observation span. `time_unit` defaults to `:sample`. `step` declares the
+sampling step and `span` the observation span `(start, stop)`, both in the time
+unit of `times` (see [`QuantizedSeries`](@ref)); `nothing` declares neither.
 """
 function QuantizedSeries(
         values::AbstractVector{Tv}, times::AbstractVector{Tt}, digits::Integer;
@@ -183,11 +240,14 @@ function QuantizedSeries(
         gap_kinds::AbstractVector{<:AbstractString} = fill("declared", length(gaps)),
         gap_sources::AbstractVector{<:AbstractString} = fill("", length(gaps)),
         time_unit::Symbol = :sample, epoch::Union{Nothing, DateTime} = nothing,
-        record::PreparationRecord = PreparationRecord()) where {
+        record::PreparationRecord = PreparationRecord(),
+        step::Union{Nothing, Integer} = nothing,
+        span::Union{Nothing, Tuple{Integer, Integer}} = nothing) where {
         Tv <: Integer, Tt <: Integer}
     return QuantizedSeries{Tv, Tt}(Vector{Tv}(values), Vector{Tt}(times),
         Vector{Tuple{Tt, Tt}}(gaps), Vector{String}(gap_kinds), Vector{String}(gap_sources),
-        digits, time_unit, epoch, record)
+        digits, time_unit, epoch, record, step === nothing ? nothing : Tt(step),
+        span === nothing ? nothing : (Tt(span[1]), Tt(span[2])))
 end
 
 """
@@ -197,15 +257,21 @@ Series from raw real values that may contain `missing`. Missing entries are
 removed from the observation set but keep their time position: with the default
 sample-index axis the first observation gets time 1 and every later observation
 keeps its original offset, so missing samples count as elapsed time. Runs of
-missing samples inside the record become gaps (`cadence = 1`); with explicit
-`times` no gaps are detected unless `cadence` is given. Detected gaps have the
-kind `"detected"` and the base name of the record's source as their source.
-Values are quantised with [`quantize`](@ref) and narrowed to `Int32` when
-possible (`narrow`).
+missing samples inside the record become gaps (`cadence = 1`, or the declared
+`step`); with explicit `times` no gaps are detected unless `cadence` is given.
+`step` and `span` declare the sampling step and the observation span (see
+[`QuantizedSeries`](@ref)); detection measures the silences of the span on the
+lattice of the step ([`detect_gaps`](@ref)). Detected gaps have the kind
+`"detected"` and the base name of the record's source as their source. Values
+are quantised with [`quantize`](@ref) and narrowed to `Int32` when possible
+(`narrow`).
 """
 function QuantizedSeries(x::AbstractVector{<:Union{Missing, Real}}, digits::Integer;
         times::Union{Nothing, AbstractVector{<:Integer}} = nothing,
-        cadence::Union{Nothing, Integer} = times === nothing ? 1 : nothing,
+        step::Union{Nothing, Integer} = nothing,
+        span::Union{Nothing, Tuple{Integer, Integer}} = nothing,
+        cadence::Union{Nothing, Integer} = times === nothing ?
+                                           (step === nothing ? 1 : step) : nothing,
         time_unit::Symbol = :sample, epoch::Union{Nothing, DateTime} = nothing,
         record::PreparationRecord = PreparationRecord(), narrow::Bool = true)
     observed = findall(!ismissing, x)
@@ -220,17 +286,22 @@ function QuantizedSeries(x::AbstractVector{<:Union{Missing, Real}}, digits::Inte
     end
     q64 = quantize(collect(skipmissing(x)), digits)
     q = narrow ? narrow_integer(q64) : q64
-    gaps = cadence === nothing ? Tuple{Int64, Int64}[] : detect_gaps(t, cadence)
-    record = with_step(record, :quantize,
-        Dict{String, Any}("digits" => Int(digits), "cadence" => cadence, "narrow" =>
-            narrow),
+    step64 = step === nothing ? nothing : Int64(step)
+    span64 = span === nothing ? nothing : (Int64(span[1]), Int64(span[2]))
+    gaps = cadence === nothing ? Tuple{Int64, Int64}[] :
+           detect_gaps(t, cadence; step = step64, span = span64)
+    parameters = Dict{String, Any}("digits" => Int(digits), "cadence" => cadence,
+        "narrow" => narrow)
+    step64 === nothing || (parameters["step"] = step64)
+    span64 === nothing || (parameters["span"] = [span64[1], span64[2]])
+    record = with_step(record, :quantize, parameters,
         Dict{String, Any}("n_rows" => length(x), "n_observed" => length(observed),
             "n_missing" => length(x) - length(observed), "n_gaps" => length(gaps),
             "value_type" => string(eltype(q))))
     return QuantizedSeries(
         q, t, digits; gaps = gaps, gap_kinds = fill("detected", length(gaps)),
         gap_sources = fill(basename(record.source), length(gaps)), time_unit = time_unit,
-        epoch = epoch, record = record)
+        epoch = epoch, record = record, step = step64, span = span64)
 end
 
 Base.length(s::QuantizedSeries) = length(s.values)
@@ -245,6 +316,10 @@ duration(s::QuantizedSeries) = last(s.times) - first(s.times)
 
 function Base.show(io::IO, s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
     print(io, "QuantizedSeries{", Tv, ",", Tt, "}(", length(s), " observations, digits = ",
-        s.digits, ", unit = :", s.time_unit, ", span = ", duration(s), ", gaps = ",
-        length(s.gaps), ")")
+        s.digits, ", unit = :", s.time_unit, ", duration = ", duration(s), ", gaps = ",
+        length(s.gaps))
+    step, span = s.step, s.span
+    step === nothing || print(io, ", step = ", step)
+    span === nothing || print(io, ", span = [", span[1], ", ", span[2], ")")
+    print(io, ")")
 end

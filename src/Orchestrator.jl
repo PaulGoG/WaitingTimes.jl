@@ -29,7 +29,8 @@ using ..Provenance: SourceSummary, active_manifest, artefact_id, backup_existing
                     read_toml, record_to_dict, session_id, slugify, source_summary,
                     toml_ready, write_hardware_fingerprint, write_toml
 using ..Preprocessing: RawSeries, apply_steps, index_series, quantized_series,
-                       read_gap_intervals, read_series, resolution_digits, suggest_digits
+                       read_gap_intervals, read_gap_span, read_series, resolution_digits,
+                       suggest_digits
 using ..Storage: MANIFEST_FILE, SOURCE_FILE, censoring_path, partition_path, read_index,
                  read_series_files, write_censoring, write_collection_readme,
                  write_distribution,
@@ -41,7 +42,7 @@ export CollectionHandle, PreparedSeries, SourceRecord, ValidationReport, Compari
        KernelSummary, run_pipeline, prepare, generate, validate
 
 "provenance schema written into metadata files"
-const SCHEMA = "waitingtimes-provenance/5"
+const SCHEMA = "waitingtimes-provenance/6"
 
 """
     CollectionHandle
@@ -318,12 +319,14 @@ function prepare(settings::Settings)
         @warn "[quantization] digits is below the recorded resolution of the prepared series; quantisation merges distinct values" digits resolution
     declared = isempty(settings.declared_gaps) ? Tuple{Int64, Int64}[] :
                read_gap_intervals(settings.declared_gaps)
+    span = isempty(settings.declared_gaps) ? nothing : read_gap_span(settings.declared_gaps)
     # Int32 values only where q_n + d stays within Int32 for every configured threshold
     δ_max = settings.threshold_mode === :explicit ? maximum(settings.threshold_values) :
             settings.threshold_max
     narrow = δ_max * 10.0^digits < INT32_NARROWING_LIMIT
     s_clock = quantized_series(rs, digits; detect = settings.gap_detect,
-        cadence = settings.gap_cadence, declared = declared, narrow = narrow)
+        cadence = settings.gap_cadence, declared = declared,
+        step = settings.sampling_step, span = span, narrow = narrow)
     s = settings.time_axis === :index ?
         index_series(rs, s_clock; detect = settings.gap_detect !== :none) : s_clock
 
@@ -347,6 +350,9 @@ function prepare(settings::Settings)
             file_sha256(settings.declared_gaps),
         "gap_detect" => settings.gap_detect, "gap_cadence" => settings.gap_cadence,
         "time_axis" => settings.time_axis, "time_format" => settings.time_format)
+    # only when declared, so that the identifiers of configurations without it stay
+    settings.sampling_step === nothing ||
+        (series_identity["sampling_step"] = settings.sampling_step)
     series_slug = String(isempty(settings.steps) ? dataset_slug :
                          dataset_slug * "+" * join(step_tag.(settings.steps), "+"))
     series_id = artefact_id("series", series_slug, series_identity)
@@ -400,8 +406,10 @@ $(TYPEDSIGNATURES)
 
 The description of the prepared series written to `series.toml` and into the
 `[series]` section of `metadata.toml`: record, grid, time axis and the clock
-of the input, the record structure (sampling step, record length, segments)
-and the number of gaps of each kind.
+of the input, the record structure (sampling step and whether it is declared,
+record length, number of segments or stretches of observed time, and the
+observation span `[start, stop)` and whether it is declared) and the number of
+gaps of each kind.
 """
 function series_summary(p::PreparedSeries)
     s = p.series
@@ -409,14 +417,21 @@ function series_summary(p::PreparedSeries)
     for k in s.gap_kinds
         kinds[k] = get(kinds, k, 0) + 1
     end
+    declared_span = s.span
+    span = declared_span === nothing ?
+           [first(s.times), Base.checked_add(last(s.times), 1)] :
+           [declared_span[1], declared_span[2]]
     out = Dict{String, Any}("id" => p.series_id, "record" => record_to_dict(s.record),
         "digits" => s.digits, "value_type" => string(eltype(s.values)),
         "time_axis" => String(p.time_axis), "time_unit" => String(s.time_unit),
         "time_unit_original" => String(p.time_unit_original),
         "n_observed" => length(s),
         "n_gaps" => length(s.gaps), "gap_kinds" => kinds,
-        "sampling_step" => Int(sampling_step(s)), "record_length" => record_length(s),
-        "n_segments" => length(segment_lengths(s)))
+        "sampling_step" => Int(sampling_step(s)),
+        "sampling_step_declared" => s.step !== nothing,
+        "record_length" => record_length(s),
+        "n_segments" => length(segment_lengths(s)),
+        "span" => span, "span_declared" => declared_span !== nothing)
     s.epoch === nothing || (out["epoch"] = s.epoch)
     p.epoch === nothing || (out["epoch_original"] = p.epoch)
     return out
@@ -671,7 +686,8 @@ identifier, and its
 distributions must not join those already written. Throws `ArgumentError`.
 """
 function check_stored_series(dir::AbstractString, s::QuantizedSeries)
-    stored = read_series_files(dir, s.digits, s.time_unit)
+    # with the declared step and span, inside which the stored gaps lie
+    stored = read_series_files(dir, s.digits, s.time_unit; step = s.step, span = s.span)
     (stored.values == s.values && stored.times == s.times && stored.gaps == s.gaps) ||
         throw(ArgumentError(
             "the series prepared from this configuration differs from the one stored in " *

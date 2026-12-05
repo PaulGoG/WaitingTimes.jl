@@ -193,19 +193,19 @@ session_record(h) = TOML.parsefile(joinpath(h.dir, "sessions", h.session * ".tom
         end
     end
 
-    @testset "Gap absorption" begin
+    @testset "Declared gaps keep their extent" begin
         # sample period 250: the detected gap [251, 1000) spans a hole and a session
-        # closure; the hole extends back to its start, the session forward to its
-        # stop, and the space between them goes to the hole
+        # closure; both keep their extent and the parts of the detected gap before,
+        # between and after them stay detected
         detected = QuantizedSeries([1.0, 2.0, 3.0, 4.0], 0; times = [0, 250, 1000, 1250],
             cadence = 250)
         @test detected.gaps == [(251, 1000)] && detected.gap_kinds == ["detected"]
-        absorbed = declare_gaps(detected,
+        cut = declare_gaps(detected,
             [(start = 300, stop = 500, kind = "hole", source = "holes.csv"),
                 (start = 600, stop = 900, kind = "session", source = "calendar")])
-        @test absorbed.gaps == [(251, 600), (600, 1000)]
-        @test absorbed.gap_kinds == ["hole", "session"] &&
-              absorbed.gap_sources == ["holes.csv", "calendar"]
+        @test cut.gaps == [(251, 300), (300, 500), (500, 600), (600, 900), (900, 1000)]
+        @test cut.gap_kinds == ["detected", "hole", "detected", "session", "detected"] &&
+              cut.gap_sources == ["", "holes.csv", "", "calendar", ""]
 
         base = QuantizedSeries(Int32[1, 2], [1, 10], 0)
         overlapping = declare_gaps(base,

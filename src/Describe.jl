@@ -5,8 +5,9 @@
     SeriesDescription
 
 Summary of a [`QuantizedSeries`](@ref) returned by [`describe`](@ref); values
-are in data units and gap shares are fractions of the span from the first to
-the last observation.
+are in data units and gap shares are fractions of the declared observation
+span, or of the span from the first to the last observation when none is
+declared.
 
 $(TYPEDFIELDS)
 """
@@ -37,7 +38,7 @@ struct SeriesDescription
     n_segments::Int
     "number of gaps"
     n_gaps::Int
-    "share of the span from the first to the last observation covered by gaps"
+    "share of the declared observation span (else of the span from the first to the last observation) covered by gaps"
     gap_share::Float64
     "number of gaps and share of the span they cover, by kind"
     gaps_by_kind::Dict{String, @NamedTuple{count::Int, share::Float64}}
@@ -48,13 +49,17 @@ $(TYPEDSIGNATURES)
 
 Summary of the series `s` as a [`SeriesDescription`](@ref): size, time span
 and sampling step, value statistics in data units, segments, and the gaps with
-the share of the span `[t_1, t_N]` they cover, in total and by kind. Public but
+the share of the observation span they cover (the declared span, else
+`[t_1, t_N]`), in total and by kind. Public but
 not exported because the name is common; call it as `WaitingTimes.describe`.
 """
 function describe(s::QuantizedSeries)
     scale = 10.0^s.digits
     x = s.values ./ scale
-    span = Float64(last(s.times) - first(s.times))
+    # gaps lie inside the observation span, which may extend beyond [t_1, t_N] when declared
+    declared_span = s.span
+    span = declared_span === nothing ? Float64(last(s.times) - first(s.times)) :
+           Float64(declared_span[2] - declared_span[1])
     share(len) = span > 0 ? len / span : 0.0
     by_kind = Dict{String, @NamedTuple{count::Int, share::Float64}}()
     covered = 0

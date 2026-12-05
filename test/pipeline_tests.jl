@@ -384,7 +384,9 @@ end
     @test isempty(qs2.gaps) && qs2.times == [1, 3]
     qs3 = quantized_series(raw_from([1.0, 2.0, 3.0]; times = [1, 5, 9], unit = :second), 0;
         detect = :cadence, cadence = 2, declared = [(6, 8)])
-    @test qs3.gaps == [(2, 5), (6, 9)]
+    # the declared gap keeps its extent; the one unit of silence outside it, t = 8,
+    # is within the cadence
+    @test qs3.gaps == [(2, 5), (6, 8)] && qs3.gap_kinds == ["detected", "declared"]
     @test_throws ArgumentError quantized_series(rs, 0; detect = :undefined)
     # recorded resolution
     @test resolution_digits(raw_from([1.0857, 1.0900, 12.0])) == 4
@@ -1308,10 +1310,10 @@ end
             handle = generate(settings)
             cdir = handle.dir
             meta_path = joinpath(cdir, "metadata.toml")
-            @test TOML.parsefile(meta_path)["schema"] == "waitingtimes-provenance/5"
+            @test TOML.parsefile(meta_path)["schema"] == "waitingtimes-provenance/6"
             write(meta_path,
                 replace(read(meta_path, String),
-                    "waitingtimes-provenance/5" => "waitingtimes-provenance/4"))
+                    "waitingtimes-provenance/6" => "waitingtimes-provenance/5"))
             listing(root) = sort!([relpath(joinpath(r, f), root)
                                    for (r, ds, fs) in walkdir(root) for f in vcat(ds, fs)])
             # nothing in the directory changes, the log included; a directory without
@@ -1328,15 +1330,15 @@ end
             # a newer schema is refused alike, the message naming both schemas
             write(meta_path,
                 replace(read(meta_path, String),
-                    "waitingtimes-provenance/4" => "waitingtimes-provenance/6"))
+                    "waitingtimes-provenance/5" => "waitingtimes-provenance/7"))
             err = try
                 generate(settings)
                 nothing
             catch e
                 e
             end
-            @test err isa ArgumentError && occursin("provenance/6", err.msg) &&
-                  occursin("provenance/5", err.msg)
+            @test err isa ArgumentError && occursin("provenance/7", err.msg) &&
+                  occursin("provenance/6", err.msg)
         end
     end
 
@@ -1366,7 +1368,7 @@ end
             times = prepare(elapsed).series.times
             @test times == [1, 2, 5, 6, 7, 8] && prepare(elapsed).series.gaps == [(3, 5)]
             c = load_collection(generate(elapsed).dir)
-            @test c.metadata["schema"] == "waitingtimes-provenance/5" && c.mode === :elapsed
+            @test c.metadata["schema"] == "waitingtimes-provenance/6" && c.mode === :elapsed
             # at δ = 2 no index has a passage; every wait exceeds t_N - t_n, gaps or not
             ch = WaitingTimes.censoring_histogram(c, "2.0")
             @test ch.lower == sort(last(times) .- times[1:(end - 1)]) == [1, 2, 3, 6, 7]
@@ -1433,8 +1435,8 @@ end
                   (lower = [1, 3, 4, 5], count = [1, 1, 1, 1])
             table = WaitingTimes.Storage.read_waiting_times(
                 joinpath(c.dir, "waiting_times", "delta=5.csv"))
-            # the dense bounds stay those of classify, to the last observation, t = 2
-            @test table.lower == [2, 1, 0, 1, 0]
+            # the dense bounds are those of classify, to the end of the same stretch
+            @test table.lower == [5, 4, 3, 1, 0]
         end
     end
 

@@ -53,6 +53,8 @@ Base.@kwdef struct Settings
     missing_policy::Symbol
     "`:error`, `:first`, `:last` or `:mean`"
     tie_policy::Symbol
+    "declared sampling step of the clock of the series, in its time unit; `nothing` when not declared (`\"auto\"`)"
+    sampling_step::Union{Nothing, Int}
     # preprocessing
     "ordered preprocessing steps, each a table with an `op` key"
     steps::Vector{Dict{String, Any}}
@@ -61,7 +63,7 @@ Base.@kwdef struct Settings
     declared_gaps::String
     "`:none` or `:cadence`"
     gap_detect::Symbol
-    "cadence for `:cadence` detection"
+    "cadence for `:cadence` detection; the declared sampling step by default, else 1"
     gap_cadence::Int
     "distribution mode, `:elapsed` or `:exact`"
     mode::Symbol
@@ -131,7 +133,8 @@ const KNOWN_KEYS = Dict(
         "algorithm", "limits", "output", "run"],
     "input" => ["path", "format", "dataset", "source_descriptor",
         "value_column", "time_column", "time_unit", "time_axis",
-        "time_format", "epoch_unit", "delimiter", "header", "missing_policy", "tie_policy"],
+        "time_format", "epoch_unit", "delimiter", "header", "missing_policy", "tie_policy",
+        "sampling_step"],
     "preprocessing" => ["steps"],
     "gaps" => ["declared", "detect", "cadence", "mode"],
     "quantization" => ["digits", "auto_max_digits", "auto_tolerance", "auto_step_ratio"],
@@ -470,7 +473,7 @@ function load_settings(path::AbstractString; output_dir::Union{Nothing, Abstract
 
     input = parse_input(raw, config_dir)
     preprocessing = parse_preprocessing(raw)
-    gaps = parse_gaps(raw, config_dir)
+    gaps = parse_gaps(raw, config_dir, input.sampling_step)
     quantization = parse_quantization(raw)
     thresholds = parse_thresholds(raw, quantization.digits, quantization.auto_max_digits)
     algorithm = parse_algorithm(raw)
@@ -546,9 +549,19 @@ function parse_input(raw, config_dir)
         "missing_policy", (:drop, :error))
     tie_policy = as_symbol(get(inp, "tie_policy", "error"), "input", "tie_policy",
         (:error, :first, :last, :mean))
+    sampling_step = parse_sampling_step(get(inp, "sampling_step", "auto"))
     return (; input_path, input_format, dataset, source_descriptor, value_column,
         time_column, time_unit, time_axis, time_format, epoch_unit, delimiter, header,
-        missing_policy, tie_policy)
+        missing_policy, tie_policy, sampling_step)
+end
+
+"`[input] sampling_step`: `nothing` for `\"auto\"` (not declared), else an integer of at least 1"
+function parse_sampling_step(value)
+    value isa AbstractString && lowercase(value) == "auto" && return nothing
+    value isa Integer && !(value isa Bool) && value >= 1 && return Int(value)
+    throw(ArgumentError(
+        "[input] sampling_step must be \"auto\" or an integer of at least 1, got $(repr(value))",
+    ))
 end
 
 "`[preprocessing]` section of a configuration, validated"
@@ -568,8 +581,8 @@ function parse_preprocessing(raw)
     return (; steps)
 end
 
-"`[gaps]` section of a configuration, validated"
-function parse_gaps(raw, config_dir)
+"`[gaps]` section of a configuration, validated against the declared `sampling_step`"
+function parse_gaps(raw, config_dir, sampling_step::Union{Nothing, Int})
     gaps = section(raw, "gaps")
     declared = as_string(get(gaps, "declared", ""), "gaps", "declared")
     declared_gaps = isempty(declared) ? "" : resolve_path(declared, config_dir)
@@ -577,7 +590,12 @@ function parse_gaps(raw, config_dir)
         throw(ArgumentError("[gaps] declared file does not exist: $declared_gaps"))
     gap_detect = as_symbol(get(gaps, "detect", "cadence"), "gaps", "detect",
         (:none, :cadence))
-    gap_cadence = as_int(get(gaps, "cadence", 1), "gaps", "cadence"; min = 1)
+    gap_cadence = as_int(get(gaps, "cadence", something(sampling_step, 1)), "gaps",
+        "cadence"; min = 1)
+    sampling_step === nothing || gap_cadence >= sampling_step ||
+        throw(ArgumentError(
+            "[gaps] cadence = $gap_cadence is below [input] sampling_step = $sampling_step",
+        ))
     mode = as_symbol(get(gaps, "mode", "elapsed"), "gaps", "mode", (:elapsed, :exact))
     return (; declared_gaps, gap_detect, gap_cadence, mode)
 end

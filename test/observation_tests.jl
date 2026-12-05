@@ -1,0 +1,536 @@
+# The observation model: declared sampling step and observation span, detection
+# outside the declarations, classes and bounds from the stretches of observed
+# time, censoring times and admissible starts. The expected values are derived
+# by hand from the definitions, or by a brute-force enumeration of the lattice
+# written from them, not from the implementation.
+
+@testset "Observation model" begin
+    E, G, R = WT.CLASS_EXACT, WT.CLASS_GAP_CROSSING, WT.CLASS_RIGHT_CENSORED
+    # the one-pass constructor of the pipeline, on integer values and times
+    function observed(values, times; kwargs...)
+        return quantized_series(
+            raw_from(Float64.(values); times = Vector{Int64}(times), unit = :second),
+            0; kwargs...)
+    end
+    entry(a, b, kind = "declared") = (start = a, stop = b, kind = kind, source = "test")
+    totals(d) = (d.n_exact, d.n_gap_crossing, d.n_right_censored)
+    histogram(class, s, mode) = Dict(zip(WT.censoring_counts(class, s, mode)...))
+    stretch_rows(s) = [(r.start, r.stop, r.positions, r.length)
+                       for r in WT.segment_table(s)]
+    function cut(s, d, H, mode)
+        τ = waiting_times(s, d)
+        return totals(empirical_distribution(τ, threshold(d, s), s; mode, horizon = H))
+    end
+
+    @testset "Declared step and horizon" begin
+        # times 0 60 180, step 60: the gap [61, 180) hides the sample at 120 alone, so
+        # the wait from 0 exceeds 60 and is at least 120, beyond the horizon 90
+        s = observed([0, 0, 5], [0, 60, 180]; step = 60)
+        @test s.gaps == [(61, 180)] && s.gap_kinds == ["detected"]
+        @test s.step == 60 && s.span === nothing && WT.sampling_step(s) == 60
+        @test stretch_rows(s) == [(0, 61, 2, 2), (180, 181, 1, 1)]
+        τ = waiting_times(s, 5)
+        @test τ == [180, 120, 0]
+        class, lower, upper = classify(τ, s)
+        @test class[1:2] == [G, G] && lower[1:2] == [60, 0] && upper[1:2] == [180, 120]
+        @test cut(s, 5, 90, :exact) == (0, 1, 1)
+        @test histogram(class, s, :exact) == Dict(0 => 1, 60 => 1)
+        @test isempty(histogram(class, s, :elapsed))
+        @test admissible_starts(s, [30, 60, 120, 180]; mode = :exact) == [0, 1, 0, 0]
+        @test admissible_starts(s, [30, 60, 120, 180]; mode = :elapsed) == [0, 1, 1, 1]
+        # without the declaration every time unit of the gap may hold the passage
+        plain = observed([0, 0, 5], [0, 60, 180]; cadence = 60)
+        @test plain.gaps == [(61, 180)] && plain.step === nothing
+        @test classify(waiting_times(plain, 5), plain)[2][1:2] == [60, 0]
+        @test cut(plain, 5, 90, :exact) == (0, 2, 0)
+        @test admissible_starts(plain, 30; mode = :exact) == 1
+    end
+
+    @testset "Declared gap that starts after the last observation before it" begin
+        values, times = [0, 0, 0, 5, 5], [0, 1, 2, 10, 11]
+        # without detection the record is complete outside the declaration: the
+        # stretch [0, 5] is observed and the bounds reach its end
+        s = observed(values, times; detect = :none, declared = [entry(6, 10)])
+        @test s.gaps == [(6, 10)]
+        @test stretch_rows(s) == [(0, 6, 6, 3), (10, 12, 2, 2)]
+        τ = waiting_times(s, 5)
+        @test τ == [10, 9, 8, 0, 0]
+        class, lower, upper = classify(τ, s)
+        @test class[1:4] == [G, G, G, R]
+        @test lower[1:4] == [5, 4, 3, 1] && upper[1:3] == [10, 9, 8]
+        @test cut(s, 5, 5, :exact) == (0, 2, 2)
+        @test histogram(class, s, :exact) == Dict(1 => 1, 3 => 1, 4 => 1, 5 => 1)
+        @test histogram(class, s, :elapsed) == Dict(1 => 1)
+        @test admissible_starts(s, 1:6; mode = :exact) == [4, 3, 3, 2, 1, 0]
+        @test admissible_starts(s, 1:12; mode = :elapsed) ==
+              [4, 3, 3, 2, 1, 0, 0, 1, 2, 2, 1, 0]
+        # with detection the samples 3 to 5, which no declaration covers, are a gap
+        # of their own and the declared one keeps its extent
+        detected = observed(values, times; cadence = 1, declared = [entry(6, 10)])
+        @test detected.gaps == [(3, 6), (6, 10)]
+        @test detected.gap_kinds == ["detected", "declared"]
+        class, lower, _ = classify(waiting_times(detected, 5), detected)
+        @test lower[1:4] == [2, 1, 0, 1]
+        @test cut(detected, 5, 5, :exact) == (0, 3, 1)
+    end
+
+    @testset "Gap that hides no instant of the lattice" begin
+        s = observed([0, 0, 5], [0, 2, 4]; detect = :none, declared = [entry(1, 2)])
+        τ = waiting_times(s, 5)
+        @test τ == [4, 2, 0]
+        class, lower, upper = classify(τ, s)
+        @test class[1:2] == [G, E] && lower[1:2] == [0, 2] && upper[1:2] == [4, 2]
+        @test stretch_rows(s) == [(0, 1, 1, 1), (2, 5, 3, 2)]
+        on_step = observed([0, 0, 5], [0, 2, 4]; detect = :none, declared = [entry(1, 2)],
+            step = 2)
+        @test on_step.gaps == [(1, 2)]
+        class, lower, _ = classify(τ, on_step)
+        @test class[1:2] == [E, E] && lower[1:2] == [4, 2]
+        @test stretch_rows(on_step) == [(0, 5, 3, 3)]
+        # a detected part that hides none is dropped when a declaration cuts it
+        cutting = declare_gaps(
+            QuantizedSeries([0, 0], [0, 6], 0; gaps = [(1, 6)], gap_kinds = ["detected"],
+                step = 3),
+            [(3, 4)])
+        @test cutting.gaps == [(3, 4)] && cutting.gap_kinds == ["declared"]
+        @test cutting.step == 3
+    end
+
+    @testset "Right-censored indices before a gap" begin
+        for kwargs in ((; step = 10), (; cadence = 10))
+            s = observed(zeros(Int, 5), [0, 10, 20, 50, 60]; kwargs...)
+            @test s.gaps == [(21, 50)]
+            class, lower, _ = classify(waiting_times(s, 1), s)
+            @test all(==(R), class) && lower[1:4] == [20, 10, 0, 10]
+            @test histogram(class, s, :elapsed) ==
+                  Dict(60 => 1, 50 => 1, 40 => 1, 10 => 1)
+        end
+    end
+
+    @testset "Event-driven record in sessions" begin
+        # sessions [0, 10) and [25, 35), events at 2, 7, 27, 30: the closure keeps its
+        # extent under detection, since the silences outside it (8, 9, 25, 26) stay
+        # within the cadence, and the stretches end at the session bounds
+        values, times = [0, 0, 0, 5], [2, 7, 27, 30]
+        closure = [entry(10, 25, "session")]
+        s = observed(values, times; cadence = 10, declared = closure, span = (0, 35))
+        @test s.gaps == [(10, 25)] && s.gap_kinds == ["session"] && s.span == (0, 35)
+        @test stretch_rows(s) == [(0, 10, 10, 2), (25, 35, 10, 2)]
+        τ = waiting_times(s, 5)
+        @test τ == [28, 23, 3, 0]
+        class, lower, upper = classify(τ, s)
+        @test class[1:3] == [G, G, E]
+        @test lower[1:3] == [7, 2, 3] && upper[1:3] == [28, 23, 3]
+        @test histogram(class, s, :exact) == Dict(2 => 1, 7 => 1)
+        @test isempty(histogram(class, s, :elapsed))
+        none = classify(waiting_times(s, 6), s)[1]
+        @test histogram(none, s, :exact) == Dict(2 => 1, 7 => 2)
+        # the record ends at the close of the last session, not at the last event
+        @test histogram(none, s, :elapsed) == Dict(7 => 1, 27 => 1, 32 => 1)
+        bare = observed(values, times; detect = :none, declared = closure)
+        @test histogram(classify(waiting_times(bare, 6), bare)[1], bare, :elapsed) ==
+              Dict(3 => 1, 23 => 1, 28 => 1)
+        @test admissible_starts(s, 1:8; mode = :exact) == [3, 3, 2, 2, 2, 2, 2, 0]
+        @test admissible_starts(s, [3, 8, 23, 28]; mode = :elapsed) == [2, 0, 2, 1]
+        # a cadence below the silences marks them: an inference from silence
+        fine = observed(values, times; cadence = 4, declared = closure, span = (0, 35))
+        @test fine.gaps == [(3, 7), (8, 10), (10, 25), (25, 27), (31, 35)]
+        @test fine.gap_kinds == ["detected", "detected", "session", "detected", "detected"]
+    end
+
+    @testset "Losses before the first and after the last sample" begin
+        values, times = [0, 1, 0], [10, 15, 20]
+        holes = [entry(0, 10, "gap"), entry(25, 35, "gap")]
+        s = observed(values, times; step = 5, span = (0, 35), declared = holes)
+        @test s.gaps == [(0, 10), (25, 35)] && s.gap_kinds == ["gap", "gap"]
+        @test stretch_rows(s) == [(10, 21, 3, 3)]
+        τ = waiting_times(s, 1)
+        @test τ == [5, 0, 0]
+        class, lower, _ = classify(τ, s)
+        @test class[1:2] == [E, R] && lower[1:2] == [5, 5]
+        @test histogram(class, s, :exact) == Dict(5 => 1)
+        @test histogram(class, s, :elapsed) == Dict(5 => 1)
+        @test admissible_starts(s, [5, 10]; mode = :exact) == [2, 1]
+        @test admissible_starts(s, [5, 10]; mode = :elapsed) == [2, 1]
+        # undeclared, the lost samples of the span are found by the spacing
+        undeclared = observed(values, times; step = 5, span = (0, 35))
+        @test undeclared.gaps == [(0, 10), (21, 35)]
+        @test undeclared.gap_kinds == ["detected", "detected"]
+        @test classify(τ, undeclared) == classify(τ, s)
+    end
+
+    @testset "Declarations are validated" begin
+        @test_throws ArgumentError observed([0, 0, 5], [0, 60, 170]; step = 60)
+        @test_throws ArgumentError observed([0, 0, 5], [0, 60, 180]; step = 0)
+        @test_throws ArgumentError observed([0, 0, 5], [0, 60, 180]; step = 60, cadence = 30)
+        @test_throws ArgumentError observed([0, 1, 0], [10, 15, 20]; span = (11, 35))
+        @test_throws ArgumentError observed([0, 1, 0], [10, 15, 20]; span = (0, 20))
+        # a declared interval outside the span, or over an observation
+        @test_throws ArgumentError observed([0, 1, 0], [10, 15, 20]; span = (0, 35),
+            declared = [entry(30, 36)])
+        @test_throws ArgumentError observed([0, 1, 0], [10, 15, 20];
+            declared = [entry(14, 16)])
+        @test_throws ArgumentError observed([0, 1, 0], [10, 15, 20];
+            declared = [entry(5, 8)])
+        @test_throws ArgumentError QuantizedSeries(Int8[0, 0], Int8[-100, 100], 0)
+        @test_throws ArgumentError QuantizedSeries(Int8[0, 0], Int8[0, 100], 0;
+            span = (-100, 101))
+        s = observed([0, 1, 0], [10, 15, 20])
+        @test_throws ArgumentError admissible_starts(s, 0)
+        @test_throws ArgumentError admissible_starts(s, [1, -1])
+        @test_throws ArgumentError admissible_starts(s, 1; mode = :other)
+        @test admissible_starts(QuantizedSeries([0], [3], 0), 1) == 0
+        # the constructors keep the declarations; so do the copies with declared gaps
+        declared = declare_gaps(
+            QuantizedSeries([0, 0], [10, 20], 0; step = 5, span = (0, 30)), [(0, 10)])
+        @test declared.step == 5 && declared.span == (0, 30) && declared.gaps == [(0, 10)]
+        @test occursin("step = 5", sprint(show, declared)) &&
+              occursin("span = [0, 30)", sprint(show, declared))
+        @test !occursin("step", sprint(show, s))
+    end
+
+    @testset "Detection and merging" begin
+        # without declarations, step or span: the cadence rule on the spacings
+        rng = StableRNG(20261205)
+        for _ in 1:200
+            times = cumsum(rand(rng, 1:9, rand(rng, 2:30)))
+            c = rand(rng, 1:6)
+            expected = [(times[k - 1] + 1, times[k])
+                        for k in 2:length(times) if times[k] - times[k - 1] > c]
+            @test detect_gaps(times, c) == expected
+        end
+        @test detect_gaps(Int8[-100, 100], 1) == [(Int8(-99), Int8(100))]
+        @test_throws ArgumentError detect_gaps([0, 10], 0)
+        @test_throws ArgumentError detect_gaps([0, 10], 5; span = (1, 20))
+        # a silence is measured outside the declarations and on the lattice
+        @test detect_gaps([0, 180], 60; step = 60, declared = [(100, 130)]) == [(1, 100)]
+        @test detect_gaps([0, 120], 60; step = 60, declared = [(50, 70)]) == []
+        @test detect_gaps([10, 15, 20], 5; step = 5, span = (0, 35)) == [(0, 10), (21, 35)]
+        @test detect_gaps([10, 15, 20], 5; step = 5, span = (6, 25)) == []
+        # a detected entry is cut around the declared ones, which keep their extent
+        gap(a, b, kind) = (start = a, stop = b, kind = kind, source = kind)
+        merged = WT.merge_gaps([gap(0, 10, "detected"), gap(3, 5, "session"),
+            gap(7, 12, "hole")])
+        @test [(e.start, e.stop, e.kind) for e in merged] ==
+              [(0, 3, "detected"), (3, 5, "session"), (5, 7, "detected"), (7, 12, "hole")]
+        @test WT.merge_gaps(merged) == merged
+        inside = WT.merge_gaps([gap(2, 4, "detected"), gap(0, 10, "gap")])
+        @test [(e.start, e.stop, e.kind) for e in inside] == [(0, 10, "gap")]
+        # declarations among themselves merge as before: overlapping ones join their
+        # kinds, touching ones merge only when of one kind
+        joined = WT.merge_gaps([
+            gap(0, 4, "hole"), gap(2, 6, "session"), gap(6, 8, "session"),
+            gap(8, 9, "gap")])
+        @test [(e.start, e.stop, e.kind) for e in joined] ==
+              [(0, 6, "session+hole"), (6, 8, "session"), (8, 9, "gap")]
+    end
+
+    @testset "Brute force on the lattice" begin
+        # everything the model defines, by enumeration of the lattice instants of the span
+        function brute(times, values, d, Δb, span, declared, cadence, H)
+            N = length(times)
+            a, b = span
+            lattice = [x for x in a:(b - 1) if mod(x - times[1], Δb) == 0]
+            covered(x) = any(g.start <= x < g.stop for g in declared)
+            unobservable = Set(x for x in lattice if covered(x))
+            if cadence !== nothing
+                anchors = [a - 1; times; b]
+                for i in 1:(length(anchors) - 1)
+                    free = [x
+                            for x in lattice
+                            if anchors[i] < x < anchors[i + 1] && !covered(x)]
+                    Δb * (length(free) + 1) > cadence && union!(unobservable, free)
+                end
+            end
+            O = [x for x in lattice if !(x in unobservable)]
+            inO = Set(O)
+            C = map(1:(N - 1)) do n
+                k = 0
+                while (times[n] + (k + 1) * Δb) in inO
+                    k += 1
+                end
+                k * Δb
+            end
+            τ = map(1:(N - 1)) do n
+                m = findfirst(j -> values[j] >= values[n] + d, (n + 1):N)
+                m === nothing ? 0 : times[n + m] - times[n]
+            end
+            class = [τ[n] == 0 ? R : τ[n] > C[n] ? G : E for n in 1:(N - 1)]
+            lower = [class[n] == E ? τ[n] : C[n] for n in 1:(N - 1)]
+            upper = [class[n] == R ? typemax(Int64) : τ[n] for n in 1:(N - 1)]
+            exact_cut = map(1:(N - 1)) do n
+                class[n] == R && return R
+                class[n] == E && return τ[n] > H ? R : E
+                return C[n] + Δb > H ? R : G
+            end
+            elapsed_cut = [class[n] == R || τ[n] > H ? R : class[n] for n in 1:(N - 1)]
+            tally(v) = (count(==(E), v), count(==(G), v), count(==(R), v))
+            hist(v) = Dict(x => count(==(x), v) for x in unique(v))
+            ks = 1:(b - a)
+            runs = Tuple{Int, Int, Int, Int}[]
+            for x in O
+                if !isempty(runs) && runs[end][2] == x - Δb + 1
+                    o, _, p, l = runs[end]
+                    runs[end] = (o, x + 1, p + 1, l + (x in times))
+                else
+                    push!(runs, (x, x + 1, 1, Int(x in times)))
+                end
+            end
+            return (; O, τ, class, lower, upper, exact = tally(exact_cut),
+                elapsed = tally(elapsed_cut),
+                exact_hist = hist([C[n] for n in 1:(N - 1) if class[n] != E]),
+                elapsed_hist = hist([maximum(O) - times[n]
+                                     for n in 1:(N - 1) if class[n] == R]),
+                w_exact = [mod(k, Δb) == 0 ? count(>=(k), C) : 0 for k in ks],
+                w_elapsed = [mod(k, Δb) == 0 ?
+                             count(n -> (times[n] + k) in inO, 1:(N - 1)) : 0 for k in ks],
+                runs, ks)
+        end
+        function random_case(rng)
+            Δ = rand(rng, (1, 2, 3, 5))
+            declared_step = rand(rng, Bool)
+            slots = rand(rng, 4:14)
+            t1 = rand(rng, -20:20)
+            keep = unique([1; sort(rand(rng, 2:(slots - 1), rand(rng, 0:slots))); slots])
+            times = t1 .+ Δ .* (keep .- 1)
+            span = rand(rng, Bool) ? nothing :
+                   (times[1] - rand(rng, 0:3) * Δ - rand(rng, 0:(Δ - 1)),
+                times[end] + 1 + rand(rng, 0:3) * Δ + rand(rng, 0:(Δ - 1)))
+            a, b = span === nothing ? (times[1], times[end] + 1) : span
+            declared = NamedTuple[]
+            for _ in 1:rand(rng, 0:3)
+                lo = rand(rng, a:(b - 1))
+                hi = rand(rng, (lo + 1):min(b, lo + 3Δ + 1))
+                any(t -> lo <= t < hi, times) && continue
+                push!(declared,
+                    entry(lo, hi, rand(rng, ("declared", "hole", "gap", "session"))))
+            end
+            Δb = declared_step ? Δ : 1
+            return (; Δ, Δb, declared_step, times, values = rand(rng, 0:3, length(times)),
+                span, a, b, declared, cadence = rand(rng, (nothing, Δ, 2Δ, 3Δ, Δb)),
+                d = rand(rng, 0:3), H = rand(rng, 1:(b - a)))
+        end
+        function agrees(c)
+            s = observed(c.values, c.times;
+                detect = c.cadence === nothing ? :none : :cadence, cadence = c.cadence,
+                declared = c.declared, step = c.declared_step ? c.Δ : nothing, span = c.span)
+            ref = brute(
+                c.times, c.values, c.d, c.Δb, (c.a, c.b), c.declared, c.cadence, c.H)
+            N = length(c.times)
+            lattice = [x for x in c.a:(c.b - 1) if mod(x - c.times[1], c.Δb) == 0]
+            O = [x for x in lattice if !any(g -> g[1] <= x < g[2], s.gaps)]
+            τ = waiting_times(s, c.d)
+            class, lower, upper = classify(τ, s)
+            δ = threshold(c.d, s)
+            declared_units = Set(x for g in c.declared for x in g.start:(g.stop - 1))
+            kept_units = Set(x for (g, k) in zip(s.gaps, s.gap_kinds) if k != "detected"
+            for x in g[1]:(g[2] - 1))
+            ks = collect(ref.ks)
+            return O == ref.O && declared_units == kept_units &&
+                   τ[1:(N - 1)] == ref.τ && class[1:(N - 1)] == ref.class &&
+                   lower[1:(N - 1)] == ref.lower && upper[1:(N - 1)] == ref.upper &&
+                   totals(empirical_distribution(τ, δ, s; mode = :exact, horizon = c.H)) ==
+                   ref.exact &&
+                   totals(empirical_distribution(
+                       τ, δ, s; mode = :elapsed, horizon = c.H)) ==
+                   ref.elapsed &&
+                   histogram(class, s, :exact) == ref.exact_hist &&
+                   histogram(class, s, :elapsed) == ref.elapsed_hist &&
+                   admissible_starts(s, ks; mode = :exact) == ref.w_exact &&
+                   admissible_starts(s, ks; mode = :elapsed) == ref.w_elapsed &&
+                   [admissible_starts(s, k; mode = :exact) for k in ks] == ref.w_exact &&
+                   stretch_rows(s) == ref.runs
+        end
+        rng = StableRNG(20261205)
+        cases = [random_case(rng) for _ in 1:3000]
+        # the cases reach every feature of the model
+        @test count(c -> c.span !== nothing, cases) > 1000
+        @test count(c -> c.declared_step && c.Δ > 1, cases) > 800
+        @test count(c -> !isempty(c.declared) && c.cadence !== nothing, cases) > 600
+        failing = findfirst(!agrees, cases)
+        failing === nothing || @info "first disagreeing case" cases[failing]
+        @test failing === nothing
+    end
+
+    @testset "Admissible starts on regular records" begin
+        # a complete regular record: N - k/Δ in both modes
+        s = observed(zeros(Int, 9), 7 .+ 3 .* (0:8); step = 3)
+        for mode in (:exact, :elapsed)
+            @test admissible_starts(s, 3 .* (1:9); mode) == [8, 7, 6, 5, 4, 3, 2, 1, 0]
+            @test admissible_starts(s, [1, 2, 4]; mode) == [0, 0, 0]
+        end
+        # a regular record in stretches: the :exact count is Σ (positions - k/Δ)₊, the
+        # :elapsed one the number of pairs of observations k apart
+        rng = StableRNG(7)
+        for _ in 1:50
+            Δ = rand(rng, (1, 4))
+            present = unique!(sort!([1; rand(rng, 1:60, 40); 60]))
+            times = Δ .* present
+            s = observed(zeros(Int, length(times)), times; step = Δ)
+            positions = [r.positions for r in WT.segment_table(s)]
+            @test positions == [r.length for r in WT.segment_table(s)]
+            ks = Δ .* (1:60)
+            @test admissible_starts(s, ks; mode = :exact) ==
+                  [sum(max(p - k ÷ Δ, 0) for p in positions) for k in ks]
+            @test admissible_starts(s, ks; mode = :elapsed) ==
+                  [count(t -> (t + k) in times, times) for k in ks]
+        end
+    end
+
+    @testset "Censored sample of an event-driven record" begin
+        # sessions of ten time units with an arrival at each unit with probability 0.2,
+        # separated by closures of five; independent continuous values, δ = 0:
+        # S(k) = E[1/(M + 1)], M ~ Binomial(k, 0.2), = (1 - 0.8^(k+1)) / (0.2 (k + 1))
+        rng = StableRNG(20261203)
+        sessions = 20_000
+        t, x = Int[], Float64[]
+        for j in 0:(sessions - 1), u in 0:9
+
+            rand(rng) < 0.2 || continue
+            push!(t, 15j + u)
+            push!(x, rand(rng))
+        end
+        closures = [entry(15j + 10, 15j + 15, "session") for j in 0:(sessions - 2)]
+        span = (0, 15 * (sessions - 1) + 10)
+        function series(; kwargs...)
+            return quantized_series(raw_from(x; times = t, unit = :second), 12;
+                declared = closures, span, kwargs...)
+        end
+        law(k) = (1 - 0.8^(k + 1)) / (0.2 * (k + 1))
+        # Kaplan–Meier with Greenwood errors from the distribution and the histogram
+        function survival(s, kmax)
+            τ = waiting_times(s, 0)
+            class = first(classify(τ, s))
+            d = empirical_distribution(τ, threshold(0, s), s, class; mode = :exact)
+            c_times, c_counts = WT.censoring_counts(class, s, :exact)
+            at_risk = sum(d.counts) + sum(c_counts[c_times .>= 1])
+            S, greenwood = 1.0, 0.0
+            out = Tuple{Float64, Float64}[]
+            for k in 1:kmax
+                events = sum(d.counts[d.support .== k])
+                S *= 1 - events / at_risk
+                greenwood += events / (at_risk * (at_risk - events))
+                push!(out, (S, S * sqrt(greenwood)))
+                at_risk -= events + sum(c_counts[c_times .== k])
+            end
+            return out
+        end
+        calendar = series(; detect = :none)
+        @test calendar.gap_kinds == fill("session", sessions - 1)
+        for (k, (S, se)) in enumerate(survival(calendar, 9))
+            @test abs(S - law(k)) < 5se
+        end
+        # a cadence above every silence of the observed time detects nothing, whatever
+        # the length of the closures: the declared calendar is the gap list
+        @test series(; cadence = 100).gaps == calendar.gaps
+        # the limit of detection on an event-driven record: a cadence of four marks the
+        # silences inside the sessions, whose starts follow the arrivals, and the
+        # estimate falls short of the law by far more than its error
+        marked = series(; cadence = 4)
+        @test count(==("detected"), marked.gap_kinds) > sessions
+        S5, se5 = survival(marked, 5)[5]
+        @test law(5) - S5 > 5se5
+        # elapsed mode: the record ends at the close of the last session
+        none = fill(R, length(t))
+        last_instant = span[2] - 1
+        times_e, counts_e = WT.censoring_counts(none, calendar, :elapsed)
+        @test maximum(times_e) == last_instant - t[1] && sum(counts_e) == length(t) - 1
+    end
+
+    @testset "Pipeline with a declared step and span" begin
+        mktempdir() do dir
+            # every sample of the span [0, 35) at step 5; the first two and the last two
+            # are lost and declared
+            write(joinpath(dir, "x.csv"), "t,value\n0,\n5,\n10,0\n15,1\n20,0\n25,\n30,\n")
+            write(joinpath(dir, "holes.toml"),
+                "span = [0, 35]\nkind = \"gap\"\nsource = \"loss table\"\n" *
+                "intervals = [[0, 10], [25, 35]]\n")
+            write(joinpath(dir, "span.toml"), "span = [0, 35]\n")
+            function config(name; axis = "elapsed", mode = "elapsed", step = 5,
+                    declared = "holes.toml")
+                path = joinpath(dir, name * ".toml")
+                input = Dict{String, Any}("path" => "x.csv", "format" => "csv",
+                    "value_column" => "value", "time_column" => "t",
+                    "time_unit" => "second", "epoch_unit" => "second", "time_axis" => axis)
+                step === nothing || (input["sampling_step"] = step)
+                open(path, "w") do io
+                    TOML.print(io,
+                        Dict{String, Any}("input" => input,
+                            "gaps" => Dict{String, Any}("declared" => declared,
+                                "mode" => mode),
+                            "quantization" => Dict{String, Any}("digits" => 0),
+                            "thresholds" => Dict{String, Any}("mode" => "explicit",
+                                "values" => [1.0]),
+                            "algorithm" => Dict{String, Any}("reference_checks" => 0),
+                            "output" => Dict{String, Any}("root" => "collections_" * name,
+                                "format" => "csv")))
+                end
+                return path
+            end
+            settings = load_settings(config("clock"))
+            @test settings.sampling_step == 5 && settings.gap_cadence == 5
+            p = prepare(settings)
+            s = p.series
+            @test s.times == [10, 15, 20] && s.step == 5 && s.span == (0, 35)
+            @test s.gaps == [(0, 10), (25, 35)] && s.gap_kinds == ["gap", "gap"]
+            c = load_collection(generate(settings).dir)
+            series = c.metadata["series"]
+            @test c.metadata["schema"] == "waitingtimes-provenance/6"
+            @test series["sampling_step"] == 5 && series["sampling_step_declared"]
+            @test series["span"] == [0, 35] && series["span_declared"]
+            @test series["n_segments"] == 1 && series["record_length"] == 3
+            segments = CSV.read(joinpath(c.dir, "segments.csv"), DataFrame)
+            @test names(segments) ==
+                  ["start", "stop", "length", "positions", "kind_before", "kind_after"]
+            @test (segments.start, segments.stop, segments.length, segments.positions) ==
+                  ([10], [21], [3], [3])
+            stored = WaitingTimes.Storage.load_series(c)
+            @test stored.step == 5 && stored.span == (0, 35) && stored.gaps == s.gaps
+            # δ = 1: the wait from t = 10 is 5; the index at t = 15 has no passage and
+            # is censored at the last observable instant, t = 20
+            d = distribution(c, 1.0)
+            @test WT.support(d) == [5] && totals(d) == (1, 0, 1)
+            ch = WaitingTimes.censoring_histogram(c, 1.0)
+            @test ch.lower == [5] && ch.count == [1]
+            @test occursin("positions", read(joinpath(c.dir, "README.md"), String))
+            # the same record in :exact mode
+            exact = load_collection(generate(load_settings(config("exact";
+                mode = "exact"))).dir)
+            @test WaitingTimes.censoring_histogram(exact, 1.0).lower == [5]
+            # the span alone: the lost samples are found by the spacing
+            alone = prepare(load_settings(config("alone"; declared = "span.toml"))).series
+            @test alone.gaps == [(0, 10), (21, 35)] && alone.span == (0, 35)
+            @test alone.gap_kinds == ["detected", "detected"]
+            # on the index axis the row ordinal is the lattice: step 1, the span over
+            # the rows of the file, the declared gaps over the rows they cover
+            index = prepare(load_settings(config("index"; axis = "index"))).series
+            @test index.times == [1, 2, 3] && index.step == 1 && index.span == (-1, 6)
+            @test index.gaps == [(-1, 1), (4, 6)] && index.gap_kinds == ["gap", "gap"]
+            ci = load_collection(generate(load_settings(config("index";
+                axis = "index"))).dir)
+            @test ci.metadata["series"]["sampling_step_declared"] &&
+                  ci.metadata["series"]["span"] == [-1, 6]
+            # the declared step enters the identity; without it the identifier is the
+            # one of a configuration that never named the key
+            auto = prepare(load_settings(config("auto"; step = "auto")))
+            absent = prepare(load_settings(config("absent"; step = nothing)))
+            @test auto.series_id == absent.series_id != p.series_id
+            @test !haskey(absent.series_identity, "sampling_step")
+            # undeclared, every time unit may hold a sample: the default cadence of one
+            # unit marks the four units between consecutive samples
+            @test absent.series.step === nothing &&
+                  absent.series.gaps == auto.series.gaps ==
+                  [(0, 10), (11, 15), (16, 20), (21, 25), (25, 35)]
+            # a step the stamps do not follow, a cadence below the step, a bad key
+            @test_throws ArgumentError prepare(load_settings(config("off"; step = 4)))
+            bad = replace(read(config("clock"), String), "[gaps]" => "[gaps]\ncadence = 2")
+            write(joinpath(dir, "below.toml"), bad)
+            @test_throws ArgumentError load_settings(joinpath(dir, "below.toml"))
+            @test_throws ArgumentError load_settings(config("zero"; step = 0))
+            @test_throws ArgumentError load_settings(config("word"; step = "hourly"))
+            write(joinpath(dir, "bad_span.toml"), "span = [35, 0]\n")
+            @test_throws ArgumentError prepare(load_settings(config("bad";
+                declared = "bad_span.toml")))
+        end
+    end
+end

@@ -191,7 +191,8 @@ times on the collection's time axis and, when given, the row ordinal of every
 observation in the prepared input (`row`) and its time on the original clock
 (`time_original`), so the collection can be rebuilt on the other axis;
 `gaps.csv` (`start, stop, kind, source`); `segments.csv` (`start, stop,
-length, kind_before, kind_after`, see [`segment_table`](@ref)); and, when
+length, positions, kind_before, kind_after`, one row per stretch of observed
+time, see [`segment_table`](@ref)); and, when
 given, `gaps_original.csv`, the gaps of the original clock. Returns the path
 of the series file.
 """
@@ -209,6 +210,7 @@ function write_series_files(dir::AbstractString, s::QuantizedSeries, format::Sym
     CSV.write(joinpath(dir, "segments.csv"),
         DataFrame(start = [r.start for r in segments], stop = [r.stop for r in segments],
             length = [r.length for r in segments],
+            positions = [r.positions for r in segments],
             kind_before = [r.kind_before for r in segments],
             kind_after = [r.kind_after for r in segments]))
     gaps_original === nothing ||
@@ -222,11 +224,13 @@ $(TYPEDSIGNATURES)
 Read the series written by [`write_series_files`](@ref) back into a
 `QuantizedSeries` with the gap kinds and sources of `gaps.csv`, values of
 `value_type`, the given `epoch` and `record` (an empty record unless one is
-given).
+given), and the declared sampling `step` and observation `span` (`nothing`:
+not declared).
 """
 function read_series_files(dir::AbstractString, digits::Integer, time_unit::Symbol;
         epoch::Union{Nothing, DateTime} = nothing, record = nothing,
-        value_type::Type{<:Integer} = Int64)
+        value_type::Type{<:Integer} = Int64, step::Union{Nothing, Integer} = nothing,
+        span::Union{Nothing, Tuple{Integer, Integer}} = nothing)
     candidates = filter(f -> occursin(r"^series\.(csv|arrow)$", f), readdir(dir))
     isempty(candidates) && throw(ArgumentError("no series file in $dir"))
     table = read_table(joinpath(dir, first(candidates)))
@@ -235,7 +239,7 @@ function read_series_files(dir::AbstractString, digits::Integer, time_unit::Symb
     return QuantizedSeries(Vector{value_type}(table.values), Vector{Int64}(table.times),
         digits; gaps = Tuple{Int64, Int64}[(e.start, e.stop) for e in gaps],
         gap_kinds = [e.kind for e in gaps], gap_sources = [e.source for e in gaps],
-        time_unit = time_unit, epoch = epoch, kwargs...)
+        time_unit = time_unit, epoch = epoch, step = step, span = span, kwargs...)
 end
 
 """
@@ -361,7 +365,7 @@ const MANIFEST_FILE = "manifest_snapshot.toml"
 
 "provenance schemas the read side understands"
 const READABLE_SCHEMAS = ("waitingtimes-provenance/2", "waitingtimes-provenance/3",
-    "waitingtimes-provenance/4", "waitingtimes-provenance/5")
+    "waitingtimes-provenance/4", "waitingtimes-provenance/5", "waitingtimes-provenance/6")
 
 "keys of the `[series]` section a collection of schema 3 or later must carry"
 const SERIES_KEYS = ("time_axis", "time_unit", "time_unit_original", "record_length",
@@ -372,7 +376,7 @@ $(TYPEDSIGNATURES)
 
 Open the collection at `dir` (a directory holding `metadata.toml`). The
 metadata are validated: the provenance schema must be one this version reads
-(`waitingtimes-provenance/2`, `/3`, `/4` or `/5`), and a collection of schema 3 or
+(`waitingtimes-provenance/2`, `/3`, `/4`, `/5` or `/6`), and a collection of schema 3 or
 later must state its time axis (`elapsed` or `index`), time units and record
 structure. Collections of schema 2 are read with time axis `:elapsed`. Returns
 a [`Collection`](@ref). Throws an `ArgumentError` when `metadata.toml` is
@@ -485,7 +489,10 @@ candidate index the distribution leaves out, so that the two form a
 right-censored sample: in `:elapsed` mode the indices without an observed
 passage, at the elapsed time to the end of the record; in `:exact` mode the
 gap-crossing and right-censored indices, at the end of the stretch observed
-before their first gap. A collection of schema 3 or 4 holds the right-censored
+before their first gap. From schema 6 the stretch is the stretch of observed
+time of [`classify`](@ref WaitingTimes.classify), on the declared sampling
+lattice and within the declared observation span, and the end of the record
+in `:elapsed` mode its last observable instant. A collection of schema 3 or 4 holds the right-censored
 indices alone, at the lower bound of [`classify`](@ref WaitingTimes.classify),
 in both modes. `nothing` for a collection written before the
 histograms were recorded (provenance schema 2).
@@ -569,18 +576,24 @@ stored integer type (`Int64` when a threshold of the collection exceeds the
 `Int32` headroom), times, gaps with their kinds and sources, digits, time
 unit, epoch and preparation record as written, so that the series equals the
 one the collection was computed from (record values as they pass through
-TOML). A schema-2 collection has no stored epoch and its gaps read back with
-kind `"unknown"`.
+TOML). A collection of schema 6 restores the declared sampling step and
+observation span; one of an earlier schema declares neither. A schema-2
+collection has no stored epoch and its gaps read back with kind `"unknown"`.
 """
 function load_series(c::Collection)
     series = c.metadata["series"]
     epoch = get(series, "epoch", nothing)
+    step = get(series, "sampling_step_declared", false) === true ?
+           Int64(series["sampling_step"]) : nothing
+    span = get(series, "span_declared", false) === true ?
+           (Int64(series["span"][1]), Int64(series["span"][2])) : nothing
     value_type = get(VALUE_TYPES, String(get(series, "value_type", "Int64")), Int64)
     # a later session with a threshold beyond the Int32 headroom ran on Int64 values
     any(δ -> δ.d >= INT32_NARROWING_LIMIT, thresholds(c)) && (value_type = Int64)
     return read_series_files(c.dir, c.digits, c.time_unit;
         epoch = epoch === nothing ? nothing : DateTime(epoch),
-        record = dict_to_record(series["record"]), value_type = value_type)
+        record = dict_to_record(series["record"]), value_type = value_type, step = step,
+        span = span)
 end
 
 """
@@ -599,10 +612,13 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Lengths of the segments of a collection's series (see
+Numbers of observations in the segments of a collection's series (see
 [`segment_lengths`](@ref WaitingTimes.segment_lengths)), read from
-`segments.csv`, or computed from the series for a schema-2 collection; with
-them the erosion weight ``w(k) = \\sum_s (L_s - k)_+`` needs no series.
+`segments.csv`, or computed from the series for a schema-2 collection. From
+schema 6 the segments are the stretches of observed time and the `positions`
+column of `segments.csv` holds their numbers of lattice instants, from which
+the admissible-start weight of the `:exact` convention on a regular record,
+``\\sum_s (\\mathrm{positions}_s - k/Δ)_+``, needs no series.
 """
 function WaitingTimes.segment_lengths(c::Collection)
     path = joinpath(c.dir, "segments.csv")
@@ -746,9 +762,15 @@ function write_collection_readme(dir::AbstractString, meta::AbstractDict,
         kinds = get(series, "gap_kinds", Dict{String, Any}())
         isempty(kinds) || println(io, "- Gaps by kind: ",
             join(["$(k) $(kinds[k])" for k in sort!(collect(keys(kinds)))], ", "), ".")
+        step_declared = get(series, "sampling_step_declared", false) === true
+        span_declared = get(series, "span_declared", false) === true
         haskey(series, "n_segments") && println(io, "- Record: ", series["record_length"],
-            " grid positions (sampling step ", series["sampling_step"], "), ",
-            series["n_segments"], " segments between gaps.")
+            " grid positions (sampling step ", series["sampling_step"],
+            step_declared ? ", declared" : "", "), ", series["n_segments"],
+            " segments (stretches of observed time between gaps)",
+            span_declared ?
+            "; declared observation span [" * string(series["span"][1]) * ", " *
+            string(series["span"][2]) * ")." : ".")
         isempty(steps) || println(io, "- Preprocessing: ", join(steps, " → "), ".")
         isempty(deltas) ||
             println(io, "- Thresholds: ", length(deltas), " from ", first(deltas), " to ",
@@ -766,7 +788,8 @@ function write_collection_readme(dir::AbstractString, meta::AbstractDict,
             " (`tau` in ", unit, "s, `count`, `pmf`, `cdf`, `ccdf`, `count_exact`, ",
             "`count_gap_crossing`) with its censoring histogram (`lower`, `count`) under ",
             "`censoring/`; the prepared series (`series.", series_ext, "`, `series.toml`) with its ",
-            "gaps and segments (`gaps.csv`, `segments.csv`); `index.toml` and `summary.csv` ",
+            "gaps and segments (`gaps.csv`; `segments.csv`, whose `positions` column counts ",
+            "the instants of the sampling lattice in each segment); `index.toml` and `summary.csv` ",
             "with the per-threshold statistics; the provenance in `metadata.toml`, ",
             "`config.toml`, `", MANIFEST_FILE, "`, `hardware.txt` and `sessions/`",
             haskey(meta, "source") ?

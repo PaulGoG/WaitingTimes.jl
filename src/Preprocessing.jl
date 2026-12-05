@@ -12,12 +12,12 @@ using DataFrames: DataFrame
 using Dates: DateTime, DateFormat, Dates, unix2datetime
 using DocStringExtensions: TYPEDFIELDS, TYPEDSIGNATURES
 using Statistics: mean, median, quantile, std
-using ..WaitingTimes: MAX_DIGITS, GRID_TOLERANCE, AbstractSearch, PreparationRecord,
+using ..WaitingTimes: MAX_DIGITS, GRID_TOLERANCE, AbstractSearch, GapEntry,
+                      PreparationRecord,
                       QuantizedSeries, SegmentTreeSearch, TIME_UNITS, Threshold,
-                      check_digits,
-                      declare_gaps, detect_gaps, merge_gaps,
-                      empirical_distribution, ks_distance, on_grid, threshold,
-                      waiting_times, with_step
+                      check_digits, declared_entries, detect_gaps, merge_gaps,
+                      empirical_distribution, ks_distance, narrow_integer, on_grid,
+                      quantize, threshold, waiting_times, with_step
 using ..Provenance: file_sha256, read_toml
 using ..Config: PREPROCESSING_OPS
 
@@ -884,15 +884,17 @@ Declared gap intervals `[start, stop)` from a TOML file, as named tuples
 `intervals = [[a, b], ...]`, whose kind and source are the top-level `kind`
 (default `"declared"`) and `source` (default the file's base name), and/or
 `[[gaps]]` tables with `start`, `stop` and optionally their own `kind` and
-`source`. Kinds are those of `GAP_KINDS` other than `"detected"`. The series
+`source`. Kinds are those of `GAP_KINDS` other than `"detected"`. The file may
+also declare the observation span (`span`, read by `read_gap_span`), and
+one that holds the span alone declares no interval. The series
 identity hashes the bytes of the file, not its name: the default source of a
 renamed copy differs while the identifier does not, so a file meant to name
 its source sets `source`.
 """
 function read_gap_intervals(path::AbstractString)
     table = read_toml(path)
-    haskey(table, "intervals") || haskey(table, "gaps") ||
-        throw(ArgumentError("$path has neither intervals nor [[gaps]] tables"))
+    haskey(table, "intervals") || haskey(table, "gaps") || haskey(table, "span") ||
+        throw(ArgumentError("$path has none of intervals, [[gaps]] tables and span"))
     kind = String(get(table, "kind", "declared"))
     source = String(get(table, "source", basename(path)))
     entries = NamedTuple{
@@ -915,25 +917,94 @@ end
 """
 $(TYPEDSIGNATURES)
 
+Observation span declared in the gap file at `path`: the top-level
+`span = [start, stop]`, the half-open interval `[start, stop)` of the time axis
+over which the source was observed, in the time unit of the series, as a
+`(start, stop)` tuple; `nothing` when the file declares none. Anything but two
+integers with `start < stop` is refused with an `ArgumentError`.
+"""
+function read_gap_span(path::AbstractString)
+    table = read_toml(path)
+    haskey(table, "span") || return nothing
+    span = table["span"]
+    (span isa AbstractVector && length(span) == 2 &&
+     all(x -> x isa Integer && !(x isa Bool), span) && span[1] < span[2]) ||
+        throw(ArgumentError(
+            "$path: span must be [start, stop], two integers with start < stop; got $(repr(span))",
+        ))
+    return (Int64(span[1]), Int64(span[2]))
+end
+
+"""
+$(TYPEDSIGNATURES)
+
 Quantise a prepared series: values to the `digits` grid, missing rows kept as
-elapsed time, gaps detected by `detect` (`:none`, or `:cadence` with `cadence`)
-and merged with `declared` intervals (pairs, or named tuples with `kind` and
-`source` as returned by [`read_gap_intervals`](@ref)). With `narrow = true` the
-values are stored as `Int32` when they fit
-([`narrow_integer`](@ref WaitingTimes.narrow_integer)).
+elapsed time, and the gap list built in one pass. The `declared` intervals
+(pairs, or named tuples with `kind` and `source` as returned by
+[`read_gap_intervals`](@ref)) are authoritative and keep their extent; with
+`detect = :cadence` the silences outside them are measured on the lattice of
+the sampling `step` within the observation `span`
+([`detect_gaps`](@ref WaitingTimes.detect_gaps)), and with `detect = :none`
+nothing is detected. `cadence` defaults to the step when one is declared, else
+to 1. `step` and `span` declare the sampling step and the observation span of
+the series (see [`QuantizedSeries`](@ref WaitingTimes.QuantizedSeries)), in its
+time unit. With `narrow = true` the values are stored as `Int32` when they fit
+([`narrow_integer`](@ref WaitingTimes.narrow_integer)). The record gains a
+`quantize` step and, with declared intervals, a `declare_gaps` step.
 """
 function quantized_series(rs::RawSeries, digits::Integer; detect::Symbol = :cadence,
-        cadence::Integer = 1, declared::AbstractVector = Tuple{Int64, Int64}[],
-        narrow::Bool = true)
+        cadence::Union{Nothing, Integer} = nothing,
+        declared::AbstractVector = Tuple{Int64, Int64}[],
+        step::Union{Nothing, Integer} = nothing,
+        span::Union{Nothing, Tuple{Integer, Integer}} = nothing, narrow::Bool = true)
     detect in (:none, :cadence) ||
         throw(ArgumentError("detect must be :none or :cadence, got :$detect"))
-    cadence_used = detect === :none ? nothing : cadence
+    cadence_used = detect === :none ? nothing :
+                   cadence === nothing ? (step === nothing ? 1 : step) : cadence
     cadence_used === nothing || cadence_used >= 1 ||
         throw(ArgumentError("gap detection needs a positive cadence"))
-    s = QuantizedSeries(rs.values, digits; times = rs.times, cadence = cadence_used,
-        time_unit = rs.time_unit, epoch = rs.epoch, record = rs.record, narrow = narrow)
-    isempty(declared) && return s
-    return declare_gaps(s, declared)
+    step64 = step === nothing ? nothing : Int64(step)
+    span64 = span === nothing ? nothing : (Int64(span[1]), Int64(span[2]))
+    x = rs.values
+    observed = findall(!ismissing, x)
+    isempty(observed) && throw(ArgumentError("the series has no non-missing value"))
+    if rs.times === nothing
+        t = Vector{Int64}(observed)
+        t .-= t[1] - 1
+    else
+        t = Vector{Int64}(rs.times[observed])
+    end
+    q64 = quantize(collect(skipmissing(x)), digits)
+    q = narrow ? narrow_integer(q64) : q64
+    new = declared_entries(Int64, declared)
+    merged_declared = merge_gaps(new)   # merged among themselves
+    detected = cadence_used === nothing ? Tuple{Int64, Int64}[] :
+               detect_gaps(t, cadence_used; declared = merged_declared, step = step64,
+        span = span64)
+    source = basename(rs.record.source)
+    detected_entries = GapEntry{Int64}[(start = a, stop = b, kind = "detected",
+                                           source = source) for (a, b) in detected]
+    parameters = Dict{String, Any}("digits" => Int(digits), "cadence" => cadence_used,
+        "narrow" => narrow)
+    step64 === nothing || (parameters["step"] = step64)
+    span64 === nothing || (parameters["span"] = [span64[1], span64[2]])
+    record = with_step(rs.record, :quantize, parameters,
+        Dict{String, Any}("n_rows" => length(x), "n_observed" => length(observed),
+            "n_missing" => length(x) - length(observed), "n_gaps" => length(detected),
+            "value_type" => string(eltype(q))))
+    gaps = detected_entries
+    if !isempty(new)
+        # the detected gaps lie outside the declared ones: the merge only sorts them in
+        gaps = merge_gaps(vcat(merged_declared, detected_entries))
+        record = with_step(record, :declare_gaps,
+            Dict{String, Any}("n_intervals" => length(declared),
+                "kinds" => sort!(unique(e.kind for e in new))),
+            Dict{String, Any}("n_gaps" => length(gaps)))
+    end
+    return QuantizedSeries(q, t, digits; gaps = [(e.start, e.stop) for e in gaps],
+        gap_kinds = [e.kind for e in gaps], gap_sources = [e.source for e in gaps],
+        time_unit = rs.time_unit, epoch = rs.epoch, record = record, step = step64,
+        span = span64)
 end
 
 """
@@ -941,13 +1012,16 @@ $(TYPEDSIGNATURES)
 
 The series `s`, quantised from `rs` on the clock of `rs`, placed on the index
 axis: every observation at the ordinal of its row in `rs`, counted from the
-first observed row (time 1, time unit `:sample`). Rows of `rs` whose value is
-missing keep their ordinal; with `detect = true` their runs become detected
-gaps. Gaps of `s` other than detected ones are carried over with their kinds
-and sources, mapped to the ordinals of the rows they cover; a gap that covers
-no row of `rs` (a closure, a stretch of the clock without rows) closes. The
-record gains an `index_axis` step with the numbers of carried and closed
-gaps.
+first observed row (time 1, time unit `:sample`). The row ordinal is the
+sampling lattice of the index series, whose declared step is 1. When `s`
+declares an observation span `[a, b)`, the span of the index series runs over
+the ordinals of the rows of `rs` whose time lies in `[a, b)`; otherwise it is
+not declared. Gaps of `s` other than detected ones are carried over with their
+kinds and sources, mapped to the ordinals of the rows they cover; a gap that
+covers no row of `rs` (a closure, a stretch of the clock without rows) closes.
+With `detect = true` the runs of rows without a value outside the carried gaps
+become detected gaps (cadence 1). The record gains an `index_axis` step with
+the numbers of carried and closed gaps.
 """
 function index_series(rs::RawSeries, s::QuantizedSeries; detect::Bool = true)
     observed_rows = findall(!ismissing, rs.values)
@@ -959,13 +1033,16 @@ function index_series(rs::RawSeries, s::QuantizedSeries; detect::Bool = true)
                 rs.times
     t = Vector{Int64}(observed_rows .- (first_row - 1))
     source = basename(rs.record.source)
-    entries = NamedTuple{
-        (:start, :stop, :kind, :source), Tuple{Int64, Int64, String, String}}[]
-    if detect
-        for (a, b) in detect_gaps(t, 1)
-            push!(entries, (start = a, stop = b, kind = "detected", source = source))
-        end
+    clock_span = s.span
+    span = if clock_span === nothing
+        nothing
+    else
+        # the rows whose time lies in [a, b); they include every observed row
+        lo = searchsortedfirst(row_times, clock_span[1])
+        hi = searchsortedfirst(row_times, clock_span[2]) - 1
+        (Int64(lo - first_row + 1), Int64(hi - first_row + 2))
     end
+    mapped = GapEntry{Int64}[]
     n_closed = 0
     for ((a, b), kind, src) in zip(s.gaps, s.gap_kinds, s.gap_sources)
         kind == "detected" && continue
@@ -975,18 +1052,25 @@ function index_series(rs::RawSeries, s::QuantizedSeries; detect::Bool = true)
             n_closed += 1
             continue
         end
-        push!(entries,
+        push!(mapped,
             (start = Int64(lo - first_row + 1), stop = Int64(hi - first_row + 2),
                 kind = kind, source = src))
     end
-    merged = merge_gaps(entries)
+    entries = merge_gaps(mapped)
+    if detect
+        detected = detect_gaps(t, 1; declared = entries, step = 1, span = span)
+        # outside the carried gaps: the merge only sorts the detected ones in
+        entries = merge_gaps(vcat(entries,
+            GapEntry{Int64}[(start = a, stop = b, kind = "detected", source = source)
+                            for (a, b) in detected]))
+    end
     record = with_step(s.record, :index_axis, Dict{String, Any}("detect" => detect),
-        Dict{String, Any}("n_gaps" => length(merged), "n_closed" => n_closed,
+        Dict{String, Any}("n_gaps" => length(entries), "n_closed" => n_closed,
             "n_rows" => length(rs)))
     return QuantizedSeries(
-        s.values, t, s.digits; gaps = [(e.start, e.stop) for e in merged],
-        gap_kinds = [e.kind for e in merged], gap_sources = [e.source for e in merged],
-        time_unit = :sample, epoch = nothing, record = record)
+        s.values, t, s.digits; gaps = [(e.start, e.stop) for e in entries],
+        gap_kinds = [e.kind for e in entries], gap_sources = [e.source for e in entries],
+        time_unit = :sample, epoch = nothing, record = record, step = 1, span = span)
 end
 
 # --- diagnostics -------------------------------------------------------------
