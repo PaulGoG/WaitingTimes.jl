@@ -101,16 +101,25 @@ samples both conventions give
 w(k) = N - k/Δ ,
 ```
 
-and on a regular record in segments of ``\mathrm{positions}_s`` lattice
-instants the `:exact` convention gives
+and on a regularly sampled record whose every missing sample is a gap, in
+segments of ``L_s`` consecutive samples, the `:exact` convention gives
 
 ```math
-w(k) = \sum_s \left(\mathrm{positions}_s - k/Δ\right)_+ .
+w(k) = \sum_s \left(L_s - k/Δ\right)_+ ,
 ```
 
-Under start-time stationarity the expected number of recorded waits of length
-``k`` is ``w(k)\,p(k)``, with ``p`` the law of the wait (of the first observed
-passage in the `:elapsed` convention).
+with ``Δ`` the sampling period; ``L_s`` is the `length` of a segment, and its
+`positions` as well once the step is declared (without a declared step
+`positions` counts time units).
+
+In the `:exact` convention, when the gaps do not depend on the values and the
+wait has one law ``p`` at every start, the expected number of exact waits of
+length ``k`` is ``w(k)\,p(k)``: the distribution of the completed waits is the
+law truncated by the record, with ``w`` as its weight. In the `:elapsed`
+convention ``w(k)`` states where a wait of ``k`` can be recorded and no more.
+The chance that the first observed passage from ``t_n`` falls at ``t_n + k``
+depends on which instants between are observed, so the same identity holds on
+a record without gaps and approximately where the gaps are short and few.
 
 ## Pruning versus gaps
 
@@ -118,9 +127,11 @@ A recorded gap is time that passed unobserved. The observation is absent but
 its slot remains; the clock runs through it, and the classification reports
 which waiting times crossed it. Pruning (`clip_quantile`, `clip_sigma`,
 `clip_extremes`) discards a measurement as invalid. By default the value
-becomes missing and its slot remains, so a pruned value is treated exactly
-like a gap; the 2024 analysis did the same, and its published results rest
-on this treatment. With `splice = true` the slot is deleted as well and the
+becomes missing and its slot remains, so with gap detection a pruned value is
+a gap like any missing sample; the 2024 analysis did the same, and its
+published results rest on this treatment. Under `detect = "none"` such a slot
+is no gap, and the run warns of the rows without a value that no declared gap
+covers. With `splice = true` the slot is deleted as well and the
 clock closes over it, for rows that never corresponded to an instant of the
 record; `exclude_intervals` offers the same choice for whole intervals.
 

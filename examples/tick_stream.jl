@@ -229,9 +229,12 @@ mktempdir() do dir
 
     # The calendar is declared: the closures between the sessions, of kind
     # "session", inside an observation span that opens with the first session and
-    # ends with the last print, where this tape stops. A declared closure keeps
-    # its extent; the spacing rule then measures only the silence of the open
-    # market, and a minute of it would mark an outage of the feed.
+    # ends with the last print, where this tape stops inside a session (a capture
+    # that ran to the close would end the span there, at an instant the calendar
+    # fixes). A declared closure keeps its extent; the spacing rule then measures
+    # only the silence of the open market, and a minute of it would mark an outage
+    # of the feed. The session completed and no day file carries an incomplete
+    # marker, which is what the producer states of its completeness.
     closures = [(start = sessions[k][2], stop = sessions[k + 1][1], kind = "session",
                     source = "provider_spec(alpaca).regular_session")
                 for k in 1:(length(sessions) - 1)]

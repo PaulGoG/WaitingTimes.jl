@@ -614,11 +614,13 @@ $(TYPEDSIGNATURES)
 
 Numbers of observations in the segments of a collection's series (see
 [`segment_lengths`](@ref WaitingTimes.segment_lengths)), read from
-`segments.csv`, or computed from the series for a schema-2 collection. From
-schema 6 the segments are the stretches of observed time and the `positions`
-column of `segments.csv` holds their numbers of lattice instants, from which
-the admissible-start weight of the `:exact` convention on a regular record,
-``\\sum_s (\\mathrm{positions}_s - k/Δ)_+``, needs no series.
+`segments.csv`, or computed from the series for a schema-2 collection. On a
+regularly sampled record whose every missing sample is a gap they give the
+admissible-start weight of the `:exact` convention without the series,
+``\\sum_s (L_s - k/Δ)_+`` for a wait of ``k`` time units, ``Δ`` the sampling
+period. From schema 6 the segments are the stretches of observed time, and the
+`positions` column of `segments.csv` holds their numbers of lattice instants:
+those of the declared step, and time units when none is declared.
 """
 function WaitingTimes.segment_lengths(c::Collection)
     path = joinpath(c.dir, "segments.csv")
@@ -789,7 +791,8 @@ function write_collection_readme(dir::AbstractString, meta::AbstractDict,
             "`count_gap_crossing`) with its censoring histogram (`lower`, `count`) under ",
             "`censoring/`; the prepared series (`series.", series_ext, "`, `series.toml`) with its ",
             "gaps and segments (`gaps.csv`; `segments.csv`, whose `positions` column counts ",
-            "the instants of the sampling lattice in each segment); `index.toml` and `summary.csv` ",
+            "the instants of each segment on the declared sampling step, and its time units ",
+            "when none is declared); `index.toml` and `summary.csv` ",
             "with the per-threshold statistics; the provenance in `metadata.toml`, ",
             "`config.toml`, `", MANIFEST_FILE, "`, `hardware.txt` and `sessions/`",
             haskey(meta, "source") ?

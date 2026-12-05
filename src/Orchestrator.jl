@@ -320,6 +320,7 @@ function prepare(settings::Settings)
     declared = isempty(settings.declared_gaps) ? Tuple{Int64, Int64}[] :
                read_gap_intervals(settings.declared_gaps)
     span = isempty(settings.declared_gaps) ? nothing : read_gap_span(settings.declared_gaps)
+    check_declarations(rs, settings, span)
     # Int32 values only where q_n + d stays within Int32 for every configured threshold
     δ_max = settings.threshold_mode === :explicit ? maximum(settings.threshold_values) :
             settings.threshold_max
@@ -360,6 +361,39 @@ function prepare(settings::Settings)
         series_slug, series_identity, descriptor, source, rs, settings.time_axis,
         findall(!ismissing, rs.values), s_clock.times, gap_entries(s_clock),
         rs.time_unit, rs.epoch)
+end
+
+"""
+Refuse, naming the configuration key or the file, a declared sampling step that
+a spacing of the observations of `rs` does not follow, and a declared
+observation span that does not hold them.
+"""
+function check_declarations(rs, settings::Settings, span)
+    observed = findall(!ismissing, rs.values)
+    isempty(observed) && return nothing            # refused when the series is built
+    row_times = rs.times
+    # times of the observations: the stamps, or the row ordinal from the first observation
+    t = row_times === nothing ? Int64.(observed .- (first(observed) - 1)) :
+        row_times[observed]
+    step = settings.sampling_step
+    if step !== nothing
+        for k in 2:length(observed)
+            a, b = t[k - 1], t[k]
+            rem(b - a, step) == 0 || throw(ArgumentError(
+                "[input] sampling_step = $step: the observations at $a and $b (rows " *
+                "$(observed[k - 1]) and $(observed[k]) of the prepared input) are " *
+                "$(b - a) apart, not a multiple of it",
+            ))
+        end
+    end
+    if span !== nothing
+        t_first, t_last = first(t), last(t)
+        (span[1] <= t_first && span[2] > t_last) || throw(ArgumentError(
+            "span = [$(span[1]), $(span[2])] of $(settings.declared_gaps) does not hold " *
+            "the observations, which run from $t_first to $t_last",
+        ))
+    end
+    return nothing
 end
 
 """

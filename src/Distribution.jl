@@ -20,12 +20,11 @@ wait stays gap-crossing. `n_right_censored` also counts the indices without an
 observed passage. Without a horizon the distribution and the histogram of
 [`censoring_counts`](@ref) form a right-censored sample: in `:elapsed` mode the
 indices without an observed passage are censored at the elapsed time to the
-last observable instant of the record (on an event-driven record with a
-declared observation span the declared end, not the last event), in `:exact`
-mode the gap-crossing and
-right-censored ones at the end of the stretch of observed time that holds
-them; an estimator treats the waits censored by a horizon as censored at
-``H``.
+last observable instant of the record (the last instant of the observation
+span that lies in no gap; the last observation when no span is declared), in
+`:exact` mode the gap-crossing and right-censored ones at the end of the
+stretch of observed time that holds them; an estimator treats the waits
+censored by a horizon as censored at ``H``.
 
 $(TYPEDFIELDS)
 """
@@ -222,22 +221,27 @@ histogram form a right-censored sample. In `:elapsed` mode these are the indices
 without an observed passage, censored at the elapsed time to the last
 observable instant of the record, the last instant of its last stretch of
 observed time, whatever the gaps between: ``t_N - t_n`` without a declared
-observation span, and on an event-driven record with a declared span the time
-to the declared end, not to the last event. In `:exact` mode they are the
+observation span, and with one the time to the last instant of the span that
+lies in no gap, which is its last instant unless a gap ends the span. In
+`:exact` mode they are the
 gap-crossing and the right-censored indices, censored at ``C_n``, the elapsed
 time to the end of the stretch of observed time that holds the index, the lower
 bound of [`classify`](@ref): an exact wait is one that ends within that
 stretch, given that the record is complete outside its gaps, as the gap list
 asserts. A Kaplan–Meier estimate needs censoring times independent of the
-waits: in `:elapsed` mode on a regular sampling grid or a declared record end;
-in `:exact` mode when, in addition, the gaps depend neither on the values nor
-on the times of the observations and the law of the wait does not change with
+waits. In `:elapsed` mode the last observable instant must not depend on the
+observations: the last sample of a regular sampling grid, or the end of a
+declared span fixed by a calendar or a requested interval; a span that ends at
+the last event, or whose last stretch a detected gap ends, censors at an event.
+In `:exact` mode, in addition, the gaps must depend neither on the values nor
+on the times of the observations and the law of the wait must not change with
 the position of the index relative to the gaps. A detected gap on an
 event-driven record is an inference from silence whose start follows the last
 event, and so depends on the times of the observations; pruning that keeps the
 slot and a wait law that follows a schedule of gaps break the condition
 likewise, whatever censoring time is computed from the record. The bounds of
-[`classify`](@ref) remain valid there (Pipeline page). Returns the distinct
+[`classify`](@ref) do not depend on these conditions; they rest on the
+completeness of the record outside its gaps alone (Pipeline page). Returns the distinct
 times in increasing order and their counts. Another `mode` is refused with an
 `ArgumentError`.
 """

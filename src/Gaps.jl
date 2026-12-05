@@ -24,21 +24,34 @@ function span_instants(s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
     return (span[1], span[2] - one(Tt))
 end
 
+"""
+Distance from `x` up to the first instant of `t1 + Δℤ` at or after it. Only
+non-negative differences are formed, so that an unsigned time type does not
+wrap.
+"""
+function lattice_offset(x::T, t1::T, Δ::T) where {T <: Integer}
+    x <= t1 && return mod(t1 - x, Δ)
+    r = mod(x - t1, Δ)
+    return r == 0 ? r : Δ - r
+end
+
 "first instant of `t1 + Δℤ` in the gap `[a, b)`, or `nothing` when the gap hides none"
 function first_hidden_instant(a::Tt, b::Tt, t1::Tt, Δ::Tt) where {Tt <: Integer}
-    r = mod(t1 - a, Δ)
+    r = lattice_offset(a, t1, Δ)
     return b - a > r ? a + r : nothing
 end
 
-"last instant of `t1 + Δℤ` at or before `last`"
+"last instant of `t1 + Δℤ` at or before `last`; non-negative differences only"
 function last_lattice_instant(last::Tt, t1::Tt, Δ::Tt) where {Tt <: Integer}
-    last - mod(last - t1, Δ)
+    last >= t1 && return last - mod(last - t1, Δ)
+    r = mod(t1 - last, Δ)
+    return r == 0 ? last : last - (Δ - r)
 end
 
 "number of instants of `t1 + Δℤ` in `[x, y]`, zero when `y < x`"
 function lattice_count(x::T, y::T, t1::T, Δ::T) where {T <: Integer}
     y < x && return zero(T)
-    r = mod(t1 - x, Δ)   # offset of the first lattice instant at or after x
+    r = lattice_offset(x, t1, Δ)
     y - x < r && return zero(T)
     return (y - x - r) ÷ Δ + one(T)
 end
@@ -209,29 +222,25 @@ Merge gap entries into a sorted, disjoint list. Declared entries (every kind
 but `"detected"`) are authoritative: those that overlap, or touch with the same
 kind, are merged; when their kinds differ the kinds are joined
 (`"session+hole"`), whereas touching entries of different kinds stay separate
-gaps. Detected entries (gaps inferred from the silence of the record) that
-overlap or touch one another are merged. A detected entry is then cut around
-the declared entries it overlaps: its remaining non-empty parts stay detected
-entries with its source, and no declared entry changes its start or stop. The
-result does not change when it is merged again.
+gaps. The entries are taken in the order of their start, stop, kind and source,
+and merged until nothing changes, so that the result depends on the set of
+entries alone and does not change when it is merged again. Detected entries
+(gaps inferred from the silence of the record) that overlap or touch one
+another are merged. A detected entry is then cut around the declared entries it
+overlaps: its remaining non-empty parts stay detected entries with its source,
+and no declared entry changes its start or stop.
 """
 function merge_gaps(entries::AbstractVector{GapEntry{Tt}}) where {Tt}
-    declared = sort!(filter(e -> e.kind != "detected", entries); by = e -> (
-        e.start, e.stop))
     detected = sort!(filter(e -> e.kind == "detected", entries); by = e -> (
-        e.start, e.stop))
-    merged = GapEntry{Tt}[]
-    for e in declared
-        if !isempty(merged) &&
-           (e.start < merged[end].stop ||
-            (e.start == merged[end].stop && e.kind == merged[end].kind))
-            g = merged[end]
-            merged[end] = (start = g.start, stop = max(g.stop, e.stop),
-                kind = g.kind == e.kind ? g.kind : join_kinds(g.kind, e.kind),
-                source = join_sources(g.source, e.source))
-        else
-            push!(merged, e)
-        end
+        e.start, e.stop, e.source))
+    merged = filter(e -> e.kind != "detected", entries)
+    # entries joined into one kind may then touch a neighbour of that kind: each
+    # pass removes at least one entry, or is the last
+    while true
+        pass = merge_declared(merged)
+        done = length(pass) == length(merged)
+        merged = pass
+        done && break
     end
     spans = GapEntry{Tt}[]
     for e in detected
@@ -265,6 +274,25 @@ function merge_gaps(entries::AbstractVector{GapEntry{Tt}}) where {Tt}
             push!(out, (start = cursor, stop = d.stop, kind = d.kind, source = d.source))
     end
     return sort!(out; by = e -> (e.start, e.stop))
+end
+
+"one pass of the merge of declared entries: overlapping ones, and touching ones of one kind"
+function merge_declared(entries::AbstractVector{GapEntry{Tt}}) where {Tt}
+    sorted = sort(entries; by = e -> (e.start, e.stop, e.kind, e.source))
+    merged = GapEntry{Tt}[]
+    for e in sorted
+        if !isempty(merged) &&
+           (e.start < merged[end].stop ||
+            (e.start == merged[end].stop && e.kind == merged[end].kind))
+            g = merged[end]
+            merged[end] = (start = g.start, stop = max(g.stop, e.stop),
+                kind = g.kind == e.kind ? g.kind : join_kinds(g.kind, e.kind),
+                source = join_sources(g.source, e.source))
+        else
+            push!(merged, e)
+        end
+    end
+    return merged
 end
 
 """
@@ -440,7 +468,7 @@ function stretches(s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
     Δ = bound_step(s)
     lo, hi = span_instants(s)
     # first and last lattice instants of the span; every difference lies in the span
-    cursor = lo + mod(t1 - lo, Δ)
+    cursor = lo + lattice_offset(lo, t1, Δ)
     o_last = last_lattice_instant(hi, t1, Δ)
     out = Stretch{Tt}[]
     kind_before = ""
@@ -519,12 +547,15 @@ kind_before, kind_after)`. A segment is a stretch of observed time: a maximal
 run of consecutive instants of the sampling lattice inside the observation span
 and outside every gap that hides one. `[start, stop)` runs from its first
 observable instant to one time unit after its last, `length` is its number of
-observations and `positions` its number of lattice instants (those of the
-declared step, else time units); the kinds are those of the bounding gaps
-(empty at the ends of the span). On a regularly sampled record whose every
-missing sample is a gap, `positions == length`. The admissible-start weight of
-the `:exact` convention on such a record is ``\\sum_s (\\mathrm{positions}_s -
-k/Δ)_+`` for a wait of ``k`` time units; [`admissible_starts`](@ref) gives it in
+observations and `positions` its number of lattice instants: those of the
+declared step, and time units when none is declared, so that on a clock whose
+sampling period exceeds one unit `positions` is the duration of the segment and
+not its number of samples. The kinds are those of the bounding gaps (empty at
+the ends of the span). On a regularly sampled record whose every missing sample
+is a gap, each segment holds `length` consecutive samples (`positions == length`
+when the step is declared), and the admissible-start weight of the `:exact`
+convention is ``\\sum_s (\\mathrm{length}_s - k/Δ)_+`` for a wait of ``k`` time
+units, ``Δ`` the sampling period; [`admissible_starts`](@ref) gives it in
 general. A segment ending at `typemax(Int64)`, whose stop does not fit, raises
 an `OverflowError`.
 """
@@ -603,11 +634,16 @@ horizon of [`classify`](@ref); in `:elapsed` mode the instant ``t_n + k`` must
 be observable. The lattice is that of the declared step ``Δ``, else every time
 unit, and a `k` that is not a multiple of it gives 0. On a complete regular
 record of ``N`` samples both modes give ``N - k/Δ``; on a regular record in
-stretches of ``\\mathrm{positions}_s`` lattice instants ([`segment_table`](@ref))
-the `:exact` count is ``\\sum_s (\\mathrm{positions}_s - k/Δ)_+``. Under
-start-time stationarity the expected number of recorded waits of length ``k``
-is ``w(k)\\,p(k)``, ``w(k)`` this count and ``p`` the law of the wait (of the
-first observed passage in `:elapsed` mode). `k < 1` or another `mode` is
+stretches of ``L_s`` samples (`length` of [`segment_table`](@ref), which equals
+`positions` when the step is declared) the `:exact` count is
+``\\sum_s (L_s - k/Δ)_+``. In `:exact` mode, with gaps that do not depend on the
+values and a law ``p`` of the wait that is the same at every start, the
+expected number of exact waits of length ``k`` is ``w(k)\\,p(k)``, ``w(k)`` this
+count. In `:elapsed` mode the count states where a wait of ``k`` can be
+recorded and no more: the chance that the first observed passage falls at
+``t_n + k`` depends on which instants between are observed, so
+``w(k)\\,p(k)`` is the expected count on a record without gaps and an
+approximation where gaps are short and few. `k < 1` or another `mode` is
 refused with an `ArgumentError`.
 """
 function admissible_starts(s::QuantizedSeries, k::Integer; mode::Symbol = :elapsed)

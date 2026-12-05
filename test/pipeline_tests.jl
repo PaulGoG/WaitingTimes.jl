@@ -380,7 +380,8 @@ end
     @test_throws ArgumentError WaitingTimes.Preprocessing.check_finite(raw_from([1.0, Inf]), "x")
     qs = quantized_series(stepped, 2; detect = :cadence, cadence = 1)
     @test qs.times == [1, 2, 3] && isempty(qs.gaps) && qs.digits == 2
-    qs2 = quantized_series(raw_from([1.0, missing, 2.0]), 0; detect = :none)
+    qs2 = @test_logs (:warn, r"complete outside the declared gaps") quantized_series(
+        raw_from([1.0, missing, 2.0]), 0; detect = :none)
     @test isempty(qs2.gaps) && qs2.times == [1, 3]
     qs3 = quantized_series(raw_from([1.0, 2.0, 3.0]; times = [1, 5, 9], unit = :second), 0;
         detect = :cadence, cadence = 2, declared = [(6, 8)])

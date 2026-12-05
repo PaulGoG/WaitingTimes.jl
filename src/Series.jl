@@ -258,8 +258,9 @@ removed from the observation set but keep their time position: with the default
 sample-index axis the first observation gets time 1 and every later observation
 keeps its original offset, so missing samples count as elapsed time. Runs of
 missing samples inside the record become gaps (`cadence = 1`, or the declared
-`step`); with explicit `times` no gaps are detected unless `cadence` is given.
-`step` and `span` declare the sampling step and the observation span (see
+`step`); with explicit `times` and no declared step no gaps are detected unless
+`cadence` is given, and with a declared step, which states a sampled source,
+the cadence defaults to it. `step` and `span` declare the sampling step and the observation span (see
 [`QuantizedSeries`](@ref)); detection measures the silences of the span on the
 lattice of the step ([`detect_gaps`](@ref)). Detected gaps have the kind
 `"detected"` and the base name of the record's source as their source. Values
@@ -270,8 +271,8 @@ function QuantizedSeries(x::AbstractVector{<:Union{Missing, Real}}, digits::Inte
         times::Union{Nothing, AbstractVector{<:Integer}} = nothing,
         step::Union{Nothing, Integer} = nothing,
         span::Union{Nothing, Tuple{Integer, Integer}} = nothing,
-        cadence::Union{Nothing, Integer} = times === nothing ?
-                                           (step === nothing ? 1 : step) : nothing,
+        cadence::Union{Nothing, Integer} = step !== nothing ? step :
+                                           times === nothing ? 1 : nothing,
         time_unit::Symbol = :sample, epoch::Union{Nothing, DateTime} = nothing,
         record::PreparationRecord = PreparationRecord(), narrow::Bool = true)
     observed = findall(!ismissing, x)

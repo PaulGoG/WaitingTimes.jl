@@ -120,10 +120,13 @@ consecutive observations that is not a multiple of ``Δ`` is an error naming
 the pair. `"auto"` declares nothing; the bounds of the waits then take every
 time unit as a possible sample, and the `sampling_step` stored with the series
 is the greatest common divisor of the spacings, an inference about the
-observed time stamps only. On `time_axis = "index"` the row ordinal is the
-lattice, with step 1. A declared step enters the series identity, whereas
-`"auto"` adds nothing to it, so a configuration without a declared step keeps
-its identifier.
+observed time stamps only. The step is that of the clock of the input: on
+`time_axis = "index"` a declared step makes the row ordinal the declared
+lattice of the series, with step 1, and without one the index axis declares
+none. A declared step enters the series identity, whereas `"auto"` adds nothing
+to it, so a configuration without a declared step keeps its identifier. A
+spacing that does not follow the declared step is refused with an error that
+names `[input] sampling_step` and the two observations.
 
 ## Gap kinds
 
@@ -169,17 +172,24 @@ hold the span alone. It gives the start and end of the observation where they
 differ from the first and last observation: a session that opens before its
 first print, an acquisition that ends after its last event, samples lost
 before the first or after the last delivered one. Without it the span runs
-from the first observation to one time unit after the last.
+from the first observation to one time unit after the last. A span that does
+not hold the observations is refused with an error naming the file, and a key
+of the file other than `kind`, `source`, `intervals`, `gaps` and `span` is
+ignored with a warning that names it.
 
 `[gaps].detect` states how the record is complete outside its gaps. With
 `"cadence"` a silence longer than the cadence is unobserved time; with the
 cadence equal to the step this describes a regularly sampled record whose
 every missing sample is a gap. With `"none"` the record is complete outside
 the declared gaps: an event-driven record, or a sampled record whose every
-loss is declared. On an event-driven record a detected gap is an inference
-from silence whose start follows the last event, so the cadence is chosen
-above the longest silence of the observed time, or detection is set to
-`"none"`.
+loss is declared. The bounds of the waits rest on this statement: a sample
+lost outside the declared gaps of such a record is taken as an instant at
+which nothing was to be observed, and a wait across it counts as exact. Rows
+of the input that hold no value and lie outside the declared gaps contradict
+the statement, and the run warns of their number. On an event-driven record a
+detected gap is an inference from silence whose start follows the last event,
+so the cadence is chosen above the longest silence of the observed time, or
+detection is set to `"none"`.
 
 ## Choosing `digits`
 

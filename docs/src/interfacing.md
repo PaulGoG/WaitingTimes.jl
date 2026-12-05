@@ -73,15 +73,19 @@ loaded `WaitingTimes.plot_values(s)` draws its value histogram.
 
 The finite record enters an analysis in one of two ways. By truncation, the
 completed waits are fitted with a model weighted by ``w(k)``, the number of
-starts from which a wait of ``k`` is observable ([Observation record](@ref)):
-from [`admissible_starts`](@ref), or on a regular `:exact` record in closed
-form from the `positions` column of `segments.csv`,
-``w(k) = \sum_s (\mathrm{positions}_s - k/Δ)_+``. By censoring, the
-distribution and the censoring histogram are taken as a right-censored
-sample, under the conditions stated on the [Pipeline](pipeline.md) page. Both
-follow from the same record: in `:exact` mode ``w(k)`` counts the indices with
-``C_n \ge k``, and ``C_n`` is the censoring time of every index the
-distribution leaves out.
+starts from which a wait of ``k`` is observable ([Observation record](@ref)),
+from [`admissible_starts`](@ref). In `:exact` mode the weighted model is the
+law of the completed waits; on a regularly sampled record whose every missing
+sample is a gap the weight is ``w(k) = \sum_s (L_s - k/Δ)_+`` with ``L_s``
+the `length` column of `segments.csv` and ``Δ`` the sampling period. In
+`:elapsed` mode ``w(k)`` is that weight on a record without gaps, ``N - k/Δ``,
+and with gaps an approximation that is good while they are short and few:
+it counts where a wait can be recorded, while the law of the first observed
+passage varies with the gaps ahead of a start. By censoring, the distribution
+and the censoring histogram are taken as a right-censored sample, under the
+conditions stated on the [Pipeline](pipeline.md) page. Both follow from the
+same record: in `:exact` mode ``w(k)`` counts the indices with ``C_n \ge k``,
+and ``C_n`` is the censoring time of every index the distribution leaves out.
 
 A collection generated with `[input].source_descriptor` names its source.
 `source_descriptor(c)` returns the descriptor's table, and `source.toml` in
@@ -134,7 +138,8 @@ plain tables with a header row; `delta` in the file name has exactly
 bounds in the convention of the collection's mode,
 `gaps.csv` and `segments.csv` the gaps with their kinds and the segments
 between them, each with its numbers of observations (`length`) and of lattice
-instants (`positions`), and `summary.csv` the per-threshold statistics.
+instants (`positions`: those of the declared step, else time units), and
+`summary.csv` the per-threshold statistics.
 
 ### The format of the original analysis
 
@@ -215,9 +220,11 @@ session) under the producer's snapshot convention and checks it against the
 batch result on the same ticks; it also takes the session through the
 producer's persistence (raw sink, sidecar, compaction, corpus read).
 `telemetry_run.jl` runs a DeepSpaceTelemetry.jl mission on the tick clock and
-reads its run directory through the producer's adapter. The gaps of the
-series are the holes the run declares in `masks/gaps.csv` (lost,
-undelivered, pruned, not generated), checked against the gaps found from the
-sample spacing, and the generated collection carries the run's
+reads its run directory through the producer's adapter. The series declares
+the sample period as its step and the span from the payload origin to the
+last generated row; its gaps are the holes of the record that the run lists in
+`masks/gaps.csv` (lost, undelivered, pruned, generation gaps), checked against
+the gaps found from the sample spacing, and the generated collection carries
+the run's
 `descriptor.toml` as its source. The [Downstream example](@ref) reads a
 collection back into the objects a downstream analysis works with.
