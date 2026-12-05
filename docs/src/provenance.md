@@ -112,11 +112,15 @@ two schemas can share an identifier and differ in their content: a consumer
 keys stored results on the identifier and the schema. Between schemas 5 and 6
 the waiting times, the classes, the distributions with their class columns and
 the `:elapsed` censoring histograms of one configuration are the same. With
-detected gaps alone everything else is the same as well. Where declared gaps
-overlap detected ones the gap table and `segments.csv` differ (the declared
-gaps keep their extent), and where a declared gap starts later than one time
-unit after an observation so do the `lower` bounds of the dense files, the
-`:exact` censoring histograms and the `:exact` totals under a horizon. A session of
+detected gaps alone everything else is the same as well. With declared gaps
+the rows of `segments.csv` and `n_segments` differ, a segment being a stretch
+of observed time where 0.8 took it from its first to its last observation, and
+where declared gaps overlap detected ones so does the gap table (the declared
+gaps keep their extent). Where a declared gap starts later than one time unit
+after an observation the `lower` bounds of the dense files, the `:exact`
+censoring histograms and the `:exact` totals under a horizon differ as well. A
+`span` key in a gap file written for 0.8, ignored by that version, is honoured
+under the same identifier and moves the `:elapsed` censoring times. A session of
 this version does not extend a collection of another schema: the session
 stops before anything in its directory changes, and the collection is generated
 again under another `[output].root` or after its directory is moved away.

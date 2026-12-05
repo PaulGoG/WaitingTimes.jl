@@ -57,8 +57,9 @@ distribution leaves out by the time at which their wait is censored, so that
 the partition and the histogram form a right-censored sample for an estimator
 such as Kaplan–Meier. In `:elapsed` mode these are the indices without an
 observed passage, censored at the elapsed time to the last observable instant
-of the record, the last instant of the observation span that lies in no gap:
-``t_N - t_n`` without a declared span. In `:exact` mode
+of the record, the last instant of the sampling lattice in the observation
+span that lies in no gap: ``t_N - t_n`` without a declared span. In `:exact`
+mode
 they are the gap-crossing and the right-censored indices, censored at
 ``C_n``, the elapsed time to the end of the stretch of observed time that
 holds the index ([Observation record](@ref)): an exact wait is one that ends

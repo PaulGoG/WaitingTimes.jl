@@ -636,10 +636,12 @@ unit, and a `k` that is not a multiple of it gives 0. On a complete regular
 record of ``N`` samples both modes give ``N - k/Δ``; on a regular record in
 stretches of ``L_s`` samples (`length` of [`segment_table`](@ref), which equals
 `positions` when the step is declared) the `:exact` count is
-``\\sum_s (L_s - k/Δ)_+``. In `:exact` mode, with gaps that do not depend on the
-values and a law ``p`` of the wait that is the same at every start, the
-expected number of exact waits of length ``k`` is ``w(k)\\,p(k)``, ``w(k)`` this
-count. In `:elapsed` mode the count states where a wait of ``k`` can be
+``\\sum_s (L_s - k/Δ)_+``. In `:exact` mode, with gaps that depend neither on
+the values nor on the times of the observations and a law ``p`` of the wait that
+is the same at every start, the expected number of exact waits of length ``k``
+is ``w(k)\\,p(k)``, ``w(k)`` this count; gaps detected from the silence of an
+event-driven record follow the times and break the identity. In `:elapsed`
+mode the count states where a wait of ``k`` can be
 recorded and no more: the chance that the first observed passage falls at
 ``t_n + k`` depends on which instants between are observed, so
 ``w(k)\\,p(k)`` is the expected count on a record without gaps and an

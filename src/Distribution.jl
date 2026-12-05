@@ -20,8 +20,9 @@ wait stays gap-crossing. `n_right_censored` also counts the indices without an
 observed passage. Without a horizon the distribution and the histogram of
 [`censoring_counts`](@ref) form a right-censored sample: in `:elapsed` mode the
 indices without an observed passage are censored at the elapsed time to the
-last observable instant of the record (the last instant of the observation
-span that lies in no gap; the last observation when no span is declared), in
+last observable instant of the record (the last instant of the sampling
+lattice in the observation span that lies in no gap; the last observation when
+no span is declared), in
 `:exact` mode the gap-crossing and right-censored ones at the end of the
 stretch of observed time that holds them; an estimator treats the waits
 censored by a horizon as censored at ``H``.
@@ -221,8 +222,8 @@ histogram form a right-censored sample. In `:elapsed` mode these are the indices
 without an observed passage, censored at the elapsed time to the last
 observable instant of the record, the last instant of its last stretch of
 observed time, whatever the gaps between: ``t_N - t_n`` without a declared
-observation span, and with one the time to the last instant of the span that
-lies in no gap, which is its last instant unless a gap ends the span. In
+observation span, and with one the time to the last instant of the sampling
+lattice in the span that lies in no gap. In
 `:exact` mode they are the
 gap-crossing and the right-censored indices, censored at ``C_n``, the elapsed
 time to the end of the stretch of observed time that holds the index, the lower

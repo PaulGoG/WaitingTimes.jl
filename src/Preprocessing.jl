@@ -15,7 +15,7 @@ using Statistics: mean, median, quantile, std
 using ..WaitingTimes: MAX_DIGITS, GRID_TOLERANCE, AbstractSearch, GapEntry,
                       PreparationRecord,
                       QuantizedSeries, SegmentTreeSearch, TIME_UNITS, Threshold,
-                      check_digits, declared_entries, detect_gaps, merge_gaps,
+                      check_digits, declared_entries, detect_gaps, merge_gaps, stretches,
                       empirical_distribution, ks_distance, narrow_integer, on_grid,
                       quantize, threshold, waiting_times, with_step
 using ..Provenance: file_sha256, read_toml
@@ -983,7 +983,9 @@ the sampling `step` within the observation `span`
 ([`detect_gaps`](@ref WaitingTimes.detect_gaps)), and with `detect = :none`
 nothing is detected: the record is then taken as complete outside the declared
 gaps, and rows without a value that lie outside them are reported with a
-warning, the waits across them counting as exact. `cadence` defaults to the
+warning, the waits across them counting as exact; with a declared step the
+number of lattice instants outside the declared gaps that hold no observation
+is logged as well. `cadence` defaults to the
 step when one is declared, else to 1. `step` and `span` declare the sampling step and the observation span of
 the series (see [`QuantizedSeries`](@ref WaitingTimes.QuantizedSeries)), in its
 time unit. With `narrow = true` the values are stored as `Int32` when they fit
@@ -1044,10 +1046,17 @@ function quantized_series(rs::RawSeries, digits::Integer; detect::Symbol = :cade
                 "kinds" => sort!(unique(e.kind for e in new))),
             Dict{String, Any}("n_gaps" => length(gaps)))
     end
-    return QuantizedSeries(q, t, digits; gaps = [(e.start, e.stop) for e in gaps],
+    s = QuantizedSeries(q, t, digits; gaps = [(e.start, e.stop) for e in gaps],
         gap_kinds = [e.kind for e in gaps], gap_sources = [e.source for e in gaps],
         time_unit = rs.time_unit, epoch = rs.epoch, record = record, step = step64,
         span = span64)
+    if cadence_used === nothing && step64 !== nothing
+        # samples lost without a row leave no trace but an instant of the lattice
+        silent = sum(r.positions for r in stretches(s)) - length(s)
+        silent == 0 ||
+            @info "detect = :none with a declared sampling step: instants of the lattice outside the declared gaps hold no observation and are taken as observed silence" instants=silent
+    end
+    return s
 end
 
 """

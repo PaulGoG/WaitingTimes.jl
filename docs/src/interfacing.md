@@ -75,7 +75,8 @@ The finite record enters an analysis in one of two ways. By truncation, the
 completed waits are fitted with a model weighted by ``w(k)``, the number of
 starts from which a wait of ``k`` is observable ([Observation record](@ref)),
 from [`admissible_starts`](@ref). In `:exact` mode the weighted model is the
-law of the completed waits; on a regularly sampled record whose every missing
+law of the completed waits, provided the gaps depend neither on the values nor
+on the times of the observations; on a regularly sampled record whose every missing
 sample is a gap the weight is ``w(k) = \sum_s (L_s - k/Δ)_+`` with ``L_s``
 the `length` column of `segments.csv` and ``Δ`` the sampling period. In
 `:elapsed` mode ``w(k)`` is that weight on a record without gaps, ``N - k/Δ``,

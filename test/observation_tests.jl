@@ -200,6 +200,16 @@
         explained = @test_logs quantized_series(raw_from([1.0, missing, 2.0]), 0;
             detect = :none, declared = [(2, 3)])
         @test explained.gaps == [(2, 3)]
+        # a sample lost without a row shows as an instant of the declared lattice
+        # that holds no observation: samples 3 to 5 lost, the declaration from 4
+        late = raw_from([0.0, 0.0, 0.0, 5.0]; times = [0, 1, 2, 6], unit = :second)
+        @test_logs (:info, r"hold no observation") quantized_series(late, 0;
+            detect = :none, step = 1, declared = [(4, 6)])
+        @test_logs quantized_series(late, 0; detect = :none, step = 1, declared = [(3, 6)])
+        # the last observable instant is on the lattice: a span that ends off it
+        off = QuantizedSeries([0, 0, 0], [10, 15, 20], 0; step = 5, span = (0, 23))
+        @test WT.censoring_counts(classify(zeros(Int, 3), off)[1], off, :elapsed) ==
+              ([5, 10], [1, 1])
         # the index axis of a sample-index series with a declared span: the rows of the
         # span, no step declared
         rs = raw_from([missing, 1.0, missing, 2.0, 3.0, missing])
@@ -522,6 +532,24 @@
         elapsed = empirical_distribution(τ, threshold(1, s), s, class)
         w_e = admissible_starts(s, 2; mode = :elapsed)
         @test 0.02 < count_of(elapsed, 2) / w_e < 0.045
+        # the :exact identity needs gaps that do not follow the observation times: on
+        # an event-driven record (an arrival per time unit with probability 0.2,
+        # independent values, δ = 0, p(1) = 0.2 / 2) it holds without detection, and
+        # gaps detected at a cadence of four units raise the ratio to 0.1 / (1 - 0.8⁴),
+        # a wait of one unit implying a spacing within the cadence
+        rng = StableRNG(6)
+        t = [u for u in 1:400_000 if rand(rng) < 0.2]
+        events = raw_from(rand(rng, length(t)); times = t, unit = :second)
+        function unit_ratio(s)
+            τ = waiting_times(s, 0)
+            d = empirical_distribution(τ, threshold(0, s), s; mode = :exact)
+            w = admissible_starts(s, 1; mode = :exact)
+            return count_of(d, 1) / w, w
+        end
+        ratio, w1 = unit_ratio(quantized_series(events, 12; detect = :none))
+        @test abs(ratio - 0.1) < 5 * sqrt(3 * 0.1 * 0.9 / w1)
+        ratio, w1 = unit_ratio(quantized_series(events, 12; cadence = 4))
+        @test abs(ratio - 0.1 / (1 - 0.8^4)) < 5 * sqrt(3 * 0.17 * 0.83 / w1)
     end
 
     @testset "Admissible starts on regular records" begin

@@ -29,9 +29,10 @@ from which a wait is observable follow from the stretches of observed time
   the first or after the last delivered one. Gaps may lie anywhere in the span.
 - `admissible_starts(s, k; mode)`: the number of indices from which a wait of `k`
   time units is observable, a property of the record alone. In `:exact` mode it
-  is the weight of a law truncated by the record: `N - k/step` on a complete
-  regular record, and the sum of `(length - k/step)_+` over the segments of a
-  regular record whose every missing sample is a gap. In `:elapsed` mode it
+  is the weight of a law truncated by the record, provided the gaps depend
+  neither on the values nor on the times of the observations: `N - k/step` on a
+  complete regular record, and the sum of `(length - k/step)_+` over the segments
+  of a regular record whose every missing sample is a gap. In `:elapsed` mode it
   counts the indices whose instant `t_n + k` is observable, fewer than
   `N - k/step` on a gapped record; it is that weight on a record without gaps
   and an approximation while gaps are short and few, the law of the first
@@ -56,7 +57,8 @@ from which a wait is observable follow from the stretches of observed time
   configuration the waiting times, the classes, the distributions and the
   `:elapsed` censoring histograms are those of 0.8.0, and with detected gaps
   alone so is everything else; the entries below say what differs with declared
-  gaps.
+  gaps. A `span` key in a gap file written for 0.8.0 was ignored by that version
+  and is honoured now, under the same identifier.
 - Declared gaps keep their extent. A detected gap is no longer merged into the
   declared ones it overlaps: it is cut around them, and detection measures the
   silence outside the declarations, on the lattice and within the span. A closure
@@ -80,14 +82,17 @@ from which a wait is observable follow from the stretches of observed time
   documented: with `detect = "cadence"` a silence longer than the cadence is
   unobserved time, and with `detect = "none"` the record is complete outside the
   declared gaps. A run under `detect = "none"` warns of the rows without a value
-  that no declared gap covers.
+  that no declared gap covers and, with a declared step, logs the number of
+  lattice instants outside the declared gaps that hold no observation.
 - In `:elapsed` mode an index without an observed passage is censored at the last
   observable instant of the record: `t_N - t_n` as before without a declared
-  span, and with one the time to the last instant of the span that lies in no
-  gap. The censoring is independent of the waits only when that instant is fixed
+  span, and with one the time to the last instant of the sampling lattice in
+  the span that lies in no gap. The censoring is independent of the waits only when that instant is fixed
   by a calendar or a requested interval, not when the span ends at the last
   event.
-- `segment_table` and `segment_runs` describe the stretches of observed time; a
+- `segment_table` and `segment_runs` describe the stretches of observed time,
+  where 0.8.0 took a segment from its first to its last observation: with
+  declared gaps the rows of `segments.csv` and `n_segments` differ. A
   segment of an event-driven record may hold no observation, and `segment_runs`
   returns `(first, last, start, stop, positions, kind_before, kind_after)`.
   `merge_gaps` cuts detected entries around declared ones and its result no

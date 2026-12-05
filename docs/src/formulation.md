@@ -112,10 +112,13 @@ with ``Δ`` the sampling period; ``L_s`` is the `length` of a segment, and its
 `positions` as well once the step is declared (without a declared step
 `positions` counts time units).
 
-In the `:exact` convention, when the gaps do not depend on the values and the
-wait has one law ``p`` at every start, the expected number of exact waits of
-length ``k`` is ``w(k)\,p(k)``: the distribution of the completed waits is the
-law truncated by the record, with ``w`` as its weight. In the `:elapsed`
+In the `:exact` convention, when the gaps depend neither on the values nor on
+the times of the observations and the wait has one law ``p`` at every start,
+the expected number of exact waits of length ``k`` is ``w(k)\,p(k)``: the
+distribution of the completed waits is the law truncated by the record, with
+``w`` as its weight. Gaps detected from the silence of an event-driven record
+follow the times of the observations and break the identity, as they break the
+censored sample ([Pipeline](pipeline.md)). In the `:elapsed`
 convention ``w(k)`` states where a wait of ``k`` can be recorded and no more.
 The chance that the first observed passage from ``t_n`` falls at ``t_n + k``
 depends on which instants between are observed, so the same identity holds on

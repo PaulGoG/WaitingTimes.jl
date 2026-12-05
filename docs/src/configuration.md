@@ -186,7 +186,10 @@ loss is declared. The bounds of the waits rest on this statement: a sample
 lost outside the declared gaps of such a record is taken as an instant at
 which nothing was to be observed, and a wait across it counts as exact. Rows
 of the input that hold no value and lie outside the declared gaps contradict
-the statement, and the run warns of their number. On an event-driven record a
+the statement, and the run warns of their number; with a declared step it also
+logs how many instants of the lattice outside the declared gaps hold no
+observation, which is how a sample lost without a row shows. On an
+event-driven record a
 detected gap is an inference from silence whose start follows the last event,
 so the cadence is chosen above the longest silence of the observed time, or
 detection is set to `"none"`.
