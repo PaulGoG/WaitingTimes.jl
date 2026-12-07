@@ -153,9 +153,14 @@ text_column(col) = String[ismissing(x) ? "" : String(x) for x in col]
 """
 $(TYPEDSIGNATURES)
 
-Write a gap list as a CSV table `start, stop, kind, source` at `path`.
+Write a gap list as a CSV table `start, stop, kind, source` at `path`, the
+bounds as `Int64`; a bound outside `Int64` is refused with an `ArgumentError`.
 """
 function write_gap_file(path::AbstractString, entries::AbstractVector)
+    for e in entries
+        check_int64(e.start, "gap bound")
+        check_int64(e.stop, "gap bound")
+    end
     CSV.write(path,
         DataFrame(
             start = Int64[e.start for e in entries], stop = Int64[e.stop for e in entries],
@@ -183,6 +188,17 @@ function read_gap_file(path::AbstractString)
             for (a, b, k, src) in zip(starts, stops, kinds, sources)]
 end
 
+"integer types the values of a series file are written in; any other is written as `Int64`"
+const STORED_VALUE_TYPES = (Int8, Int16, Int32, Int64)
+
+"refuse `x`, a `quantity` of the series, when it lies outside `Int64`"
+function check_int64(x::Integer, quantity::AbstractString)
+    typemin(Int64) <= x <= typemax(Int64) || throw(ArgumentError(
+        "the series has the $quantity $x, outside Int64; series files hold Int64 times and gap bounds and values of Int8 to Int64",
+    ))
+    return nothing
+end
+
 """
 $(TYPEDSIGNATURES)
 
@@ -193,14 +209,32 @@ observation in the prepared input (`row`) and its time on the original clock
 `gaps.csv` (`start, stop, kind, source`); `segments.csv` (`start, stop,
 length, positions, kind_before, kind_after`, one row per stretch of observed
 time, see [`segment_table`](@ref)); and, when
-given, `gaps_original.csv`, the gaps of the original clock. Returns the path
-of the series file.
+given, `gaps_original.csv`, the gaps of the original clock. Times and gap
+bounds are written as `Int64`, values in their own type when it is one of
+`Int8` to `Int64` and as `Int64` otherwise; a series with a time, a gap bound or
+a value outside `Int64` is refused with an `ArgumentError` naming the quantity
+and the value. Returns the path of the series file.
 """
 function write_series_files(dir::AbstractString, s::QuantizedSeries, format::Symbol;
         rows = nothing, time_original = nothing, gaps_original = nothing)
+    # times increase strictly: the ends bound them
+    check_int64(first(s.times), "time")
+    check_int64(last(s.times), "time")
+    for (a, b) in s.gaps
+        check_int64(a, "gap bound")
+        check_int64(b, "gap bound")
+    end
+    stored_values = if eltype(s.values) in STORED_VALUE_TYPES
+        s.values
+    else
+        lo, hi = extrema(s.values)
+        check_int64(lo, "value")
+        check_int64(hi, "value")
+        convert(Vector{Int64}, s.values)
+    end
     mkpath(dir)
     series_path = joinpath(dir, "series." * file_extension(format))
-    table = DataFrame(values = s.values, times = s.times)
+    table = DataFrame(values = stored_values, times = convert(Vector{Int64}, s.times))
     rows === nothing || (table.row = Vector{Int64}(rows))
     time_original === nothing || (table.time_original = Vector{Int64}(time_original))
     write_table(series_path, table, format;
@@ -225,7 +259,10 @@ Read the series written by [`write_series_files`](@ref) back into a
 `QuantizedSeries` with the gap kinds and sources of `gaps.csv`, values of
 `value_type`, the given `epoch` and `record` (an empty record unless one is
 given), and the declared sampling `step` and observation `span` (`nothing`:
-not declared).
+not declared). Times are read as `Int64` and values as `value_type` whatever
+the types of the series written: one with narrower or unsigned times or values
+reads back with `Int64` times and values of `value_type`, which
+[`load_series`](@ref) takes from the stored value type.
 """
 function read_series_files(dir::AbstractString, digits::Integer, time_unit::Symbol;
         epoch::Union{Nothing, DateTime} = nothing, record = nothing,
@@ -371,17 +408,67 @@ const READABLE_SCHEMAS = ("waitingtimes-provenance/2", "waitingtimes-provenance/
 const SERIES_KEYS = ("time_axis", "time_unit", "time_unit_original", "record_length",
     "n_observed", "n_segments", "sampling_step", "gap_kinds", "value_type")
 
+"number `n` of a provenance schema `waitingtimes-provenance/<n>`, 0 when it has none"
+function schema_version(schema::AbstractString)
+    return something(tryparse(Int, last(split(schema, '/'))), 0)
+end
+
+"""
+Declared sampling step and observation span of the series of a collection, as
+the `[series]` table of its metadata `meta` (read from `meta_path`) states
+them: `(step, span)`, each `nothing` when not declared. A collection of schema 6
+or later must carry `sampling_step_declared` and `span_declared`, each a
+`Bool`, `span`, two integers with `span[1] < span[2]`, and, where the step is
+declared, a `sampling_step` that is an integer of at least 1; a missing key,
+another type or another length is refused with an `ArgumentError` naming
+`meta_path`, the key and the value. A collection of an earlier schema declares
+neither, whatever keys its `[series]` carries.
+"""
+function series_declarations(meta::AbstractDict, meta_path::AbstractString)
+    schema_version(String(get(meta, "schema", ""))) >= 6 || return (nothing, nothing)
+    series = meta["series"]
+    for key in ("sampling_step_declared", "span_declared", "span")
+        haskey(series, key) ||
+            throw(ArgumentError("$meta_path: [series] lacks $key"))
+    end
+    for key in ("sampling_step_declared", "span_declared")
+        series[key] isa Bool || throw(ArgumentError(
+            "$meta_path: [series] $key must be true or false, got $(repr(series[key]))",
+        ))
+    end
+    span = series["span"]
+    (span isa AbstractVector && length(span) == 2 &&
+     all(x -> x isa Integer && !(x isa Bool), span) && span[1] < span[2]) ||
+        throw(ArgumentError(
+            "$meta_path: [series] span must be [start, stop], two integers with start < stop; got $(repr(span))",
+        ))
+    step = nothing
+    if series["sampling_step_declared"]
+        value = get(series, "sampling_step", nothing)
+        (value isa Integer && !(value isa Bool) && value >= 1) || throw(ArgumentError(
+            "$meta_path: [series] sampling_step must be an integer of at least 1 where " *
+            "sampling_step_declared is true, got $(repr(value))",
+        ))
+        step = Int64(value)
+    end
+    declared_span = series["span_declared"] ? (Int64(span[1]), Int64(span[2])) : nothing
+    return (step, declared_span)
+end
+
 """
 $(TYPEDSIGNATURES)
 
 Open the collection at `dir` (a directory holding `metadata.toml`). The
 metadata are validated: the provenance schema must be one this version reads
-(`waitingtimes-provenance/2`, `/3`, `/4`, `/5` or `/6`), and a collection of schema 3 or
+(`waitingtimes-provenance/2`, `/3`, `/4`, `/5` or `/6`), a collection of schema 3 or
 later must state its time axis (`elapsed` or `index`), time units and record
-structure. Collections of schema 2 are read with time axis `:elapsed`. Returns
-a [`Collection`](@ref). Throws an `ArgumentError` when `metadata.toml` is
-absent, the schema is not one of these, a required `[series]` key is missing
-or the time axis is neither `elapsed` nor `index`.
+structure, and one of schema 6 its declarations: `sampling_step_declared` and
+`span_declared`, each a `Bool`, and `span`, two integers with
+`span[1] < span[2]`. Collections of schema 2 are read with time axis
+`:elapsed`. Returns a [`Collection`](@ref). Throws an `ArgumentError` when
+`metadata.toml` is absent, the schema is not one of these, a required
+`[series]` key is missing or of another type or length, or the time axis is
+neither `elapsed` nor `index`.
 """
 function load_collection(dir::AbstractString)
     meta_path = joinpath(dir, "metadata.toml")
@@ -398,6 +485,7 @@ function load_collection(dir::AbstractString)
             "$meta_path: [series] lacks $(join(missing_keys, ", "))",
         ))
     end
+    series_declarations(meta, meta_path)
     time_axis = Symbol(get(series, "time_axis", "elapsed"))
     time_axis in (:elapsed, :index) || throw(ArgumentError(
         "$meta_path: [series] time_axis = $(repr(String(time_axis))) is not \"elapsed\" or \"index\"",
@@ -576,17 +664,15 @@ stored integer type (`Int64` when a threshold of the collection exceeds the
 `Int32` headroom), times, gaps with their kinds and sources, digits, time
 unit, epoch and preparation record as written, so that the series equals the
 one the collection was computed from (record values as they pass through
-TOML). A collection of schema 6 restores the declared sampling step and
-observation span; one of an earlier schema declares neither. A schema-2
+TOML). A collection of schema 6 or later restores the declared sampling step
+and observation span of its `[series]` metadata; one of an earlier schema
+declares neither, whatever keys its `[series]` carries. A schema-2
 collection has no stored epoch and its gaps read back with kind `"unknown"`.
 """
 function load_series(c::Collection)
     series = c.metadata["series"]
     epoch = get(series, "epoch", nothing)
-    step = get(series, "sampling_step_declared", false) === true ?
-           Int64(series["sampling_step"]) : nothing
-    span = get(series, "span_declared", false) === true ?
-           (Int64(series["span"][1]), Int64(series["span"][2])) : nothing
+    step, span = series_declarations(c.metadata, joinpath(c.dir, "metadata.toml"))
     value_type = get(VALUE_TYPES, String(get(series, "value_type", "Int64")), Int64)
     # a later session with a threshold beyond the Int32 headroom ran on Int64 values
     any(δ -> δ.d >= INT32_NARROWING_LIMIT, thresholds(c)) && (value_type = Int64)

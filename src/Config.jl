@@ -581,7 +581,11 @@ function parse_preprocessing(raw)
     return (; steps)
 end
 
-"`[gaps]` section of a configuration, validated against the declared `sampling_step`"
+"""
+`[gaps]` section of a configuration, validated; under `detect = "cadence"`, where
+the cadence is used, a cadence below the declared `sampling_step` is refused,
+and under `detect = "none"` the cadence is not checked against it.
+"""
 function parse_gaps(raw, config_dir, sampling_step::Union{Nothing, Int})
     gaps = section(raw, "gaps")
     declared = as_string(get(gaps, "declared", ""), "gaps", "declared")
@@ -592,7 +596,7 @@ function parse_gaps(raw, config_dir, sampling_step::Union{Nothing, Int})
         (:none, :cadence))
     gap_cadence = as_int(get(gaps, "cadence", something(sampling_step, 1)), "gaps",
         "cadence"; min = 1)
-    sampling_step === nothing || gap_cadence >= sampling_step ||
+    gap_detect === :none || sampling_step === nothing || gap_cadence >= sampling_step ||
         throw(ArgumentError(
             "[gaps] cadence = $gap_cadence is below [input] sampling_step = $sampling_step",
         ))

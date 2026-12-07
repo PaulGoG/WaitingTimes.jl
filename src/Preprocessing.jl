@@ -895,7 +895,11 @@ one that holds the span alone declares no interval. A key other than these is
 ignored with a warning that names it. The series
 identity hashes the bytes of the file, not its name: the default source of a
 renamed copy differs while the identifier does not, so a file meant to name
-its source sets `source`.
+its source sets `source`. `intervals` must be an array of arrays of exactly two
+integers, `start` and `stop` of a table integers, and `kind` and `source`, at
+the top level or in a table, strings; anything else (a `Bool` among the
+integers) is refused with an `ArgumentError` naming the file, the key and the
+value.
 """
 function read_gap_intervals(path::AbstractString)
     table = read_toml(path)
@@ -904,29 +908,58 @@ function read_gap_intervals(path::AbstractString)
     unknown = sort!(setdiff(collect(keys(table)), GAP_FILE_KEYS))
     isempty(unknown) ||
         @warn "$path: unknown keys are ignored; a gap file holds $(join(GAP_FILE_KEYS, ", "))" unknown
-    kind = String(get(table, "kind", "declared"))
-    source = String(get(table, "source", basename(path)))
+    kind = gap_file_string(table, "kind", "declared", path, "kind")
+    source = gap_file_string(table, "source", basename(path), path, "source")
     entries = NamedTuple{
         (:start, :stop, :kind, :source), Tuple{Int64, Int64, String, String}}[]
-    for iv in get(table, "intervals", Any[])
-        length(iv) == 2 || throw(ArgumentError("$path: an interval must be [start, stop]"))
+    intervals = get(table, "intervals", Any[])
+    intervals isa AbstractVector || throw(ArgumentError(
+        "$path: intervals must be an array of [start, stop] pairs of integers; got $(repr(intervals))",
+    ))
+    for iv in intervals
+        (iv isa AbstractVector && length(iv) == 2 && all(is_gap_file_integer, iv)) ||
+            throw(ArgumentError(
+                "$path: an interval must be [start, stop], two integers; intervals holds $(repr(iv))",
+            ))
         push!(entries, (
             start = Int64(iv[1]), stop = Int64(iv[2]), kind = kind, source = source))
     end
     tables = get(table, "gaps", Any[])
     (tables isa AbstractVector && all(g -> g isa AbstractDict, tables)) ||
         throw(ArgumentError("$path: gaps must be [[gaps]] tables, one per gap"))
-    for g in tables
+    for (k, g) in enumerate(tables)
         (haskey(g, "start") && haskey(g, "stop")) ||
             throw(ArgumentError("$path: every [[gaps]] table needs start and stop"))
         unknown = sort!(setdiff(collect(keys(g)), GAP_TABLE_KEYS))
         isempty(unknown) ||
             @warn "$path: unknown keys of a [[gaps]] table are ignored; it holds $(join(GAP_TABLE_KEYS, ", "))" unknown
+        for key in ("start", "stop")
+            is_gap_file_integer(g[key]) || throw(ArgumentError(
+                "$path: $key of [[gaps]] table $k must be an integer, got $(repr(g[key]))",
+            ))
+        end
+        where_ = "of [[gaps]] table $k"
         push!(entries,
             (start = Int64(g["start"]), stop = Int64(g["stop"]),
-                kind = String(get(g, "kind", kind)), source = String(get(g, "source", source))))
+                kind = gap_file_string(g, "kind", kind, path, "kind $where_"),
+                source = gap_file_string(g, "source", source, path, "source $where_")))
     end
     return entries
+end
+
+"an integer of a gap file: an integer within `Int64`, not a `Bool`"
+function is_gap_file_integer(x)
+    return x isa Integer && !(x isa Bool) && typemin(Int64) <= x <= typemax(Int64)
+end
+
+"the string `table[key]`, or `default` when absent; another type is refused naming `path` and `name`"
+function gap_file_string(table::AbstractDict, key::AbstractString, default::AbstractString,
+        path::AbstractString, name::AbstractString)
+    haskey(table, key) || return String(default)
+    value = table[key]
+    value isa AbstractString ||
+        throw(ArgumentError("$path: $name must be a string, got $(repr(value))"))
+    return String(value)
 end
 
 """
@@ -952,23 +985,42 @@ end
 
 """
 Number of rows of `rs` without a value that lie in the observation span (the
-declared `span`, else from the first to the last observation at `times`) and in
-none of the `declared` gaps: the samples a record taken as complete outside its
-declared gaps is known to lack.
+declared `span`, else from the first to the last observation at `times`), in
+none of the `declared` gaps and, when a sampling `step` is declared, on the
+lattice `t_1 + step·ℤ` of the first observation `t_1`: the samples a record
+taken as complete outside its declared gaps is known to lack. A row off the
+declared lattice is not counted.
 """
 function undeclared_missing_rows(rs::RawSeries, observed::AbstractVector{Int},
-        times::AbstractVector{Int64}, declared::AbstractVector, span)
-    lo, hi = span === nothing ? (first(times), last(times)) : (span[1], span[2] - 1)
+        times::AbstractVector{Int64}, declared::AbstractVector, span,
+        step::Union{Nothing, Int64} = nothing)
+    t1 = first(times)
     offset = first(observed) - 1                     # sample-index axis: first observation at 1
     row_times = rs.times
     count = 0
     for (i, v) in enumerate(rs.values)
         ismissing(v) || continue
         t = row_times === nothing ? Int64(i - offset) : row_times[i]
-        lo <= t <= hi || continue
+        (span === nothing ? first(times) <= t <= last(times) : span[1] <= t < span[2]) ||
+            continue
+        # in Int128, so that the difference cannot wrap
+        step === nothing || rem(Int128(t) - t1, step) == 0 || continue
         any(g -> g.start <= t < g.stop, declared) || (count += 1)
     end
     return count
+end
+
+"""
+`x` as an `Int64`, compared in its own type first: a value that is not an
+integer or lies outside `Int64` is refused with an `ArgumentError` naming the
+argument `name` and the value.
+"""
+function int64_argument(x, name::AbstractString)
+    x isa Real && isinteger(x) ||
+        throw(ArgumentError("$name must be an integer, got $(repr(x))"))
+    typemin(Int64) <= x <= typemax(Int64) ||
+        throw(ArgumentError("$name = $x lies outside Int64"))
+    return Int64(x)
 end
 
 """
@@ -982,13 +1034,17 @@ elapsed time, and the gap list built in one pass. The `declared` intervals
 the sampling `step` within the observation `span`
 ([`detect_gaps`](@ref WaitingTimes.detect_gaps)), and with `detect = :none`
 nothing is detected: the record is then taken as complete outside the declared
-gaps, and rows without a value that lie outside them are reported with a
-warning, the waits across them counting as exact; with a declared step the
-number of lattice instants outside the declared gaps that hold no observation
-is logged as well. `cadence` defaults to the
+gaps, and rows without a value that lie in the observation span outside them
+(on the lattice of the step, when one is declared) are reported with a warning,
+the waits across them counting as exact; with a declared step the number of
+lattice instants outside the declared gaps that hold no observation and no row
+is logged as well, when it is not zero. `cadence` defaults to the
 step when one is declared, else to 1. `step` and `span` declare the sampling step and the observation span of
 the series (see [`QuantizedSeries`](@ref WaitingTimes.QuantizedSeries)), in its
-time unit. With `narrow = true` the values are stored as `Int32` when they fit
+time unit. `step`, the bounds of `span` and those of the `declared` intervals
+are compared in their own type and refused with an `ArgumentError` naming the
+argument when they are not integers within `Int64`; a step below 1 is refused
+as well. With `narrow = true` the values are stored as `Int32` when they fit
 ([`narrow_integer`](@ref WaitingTimes.narrow_integer)). The record gains a
 `quantize` step and, with declared intervals, a `declare_gaps` step.
 """
@@ -1003,8 +1059,17 @@ function quantized_series(rs::RawSeries, digits::Integer; detect::Symbol = :cade
                    cadence === nothing ? (step === nothing ? 1 : step) : cadence
     cadence_used === nothing || cadence_used >= 1 ||
         throw(ArgumentError("gap detection needs a positive cadence"))
-    step64 = step === nothing ? nothing : Int64(step)
-    span64 = span === nothing ? nothing : (Int64(span[1]), Int64(span[2]))
+    # converted to Int64 only after the range checks, so that no InexactError escapes
+    step64 = step === nothing ? nothing : int64_argument(step, "step")
+    step64 === nothing || step64 >= 1 ||
+        throw(ArgumentError("the sampling step must be at least 1, got $step64"))
+    span64 = span === nothing ? nothing :
+             (int64_argument(span[1], "span[1]"), int64_argument(span[2], "span[2]"))
+    for (k, iv) in enumerate(declared)
+        a, b = iv isa NamedTuple ? (iv.start, iv.stop) : (iv[1], iv[2])
+        int64_argument(a, "declared[$k] start")
+        int64_argument(b, "declared[$k] stop")
+    end
     x = rs.values
     observed = findall(!ismissing, x)
     isempty(observed) && throw(ArgumentError("the series has no non-missing value"))
@@ -1018,8 +1083,10 @@ function quantized_series(rs::RawSeries, digits::Integer; detect::Symbol = :cade
     q = narrow ? narrow_integer(q64) : q64
     new = declared_entries(Int64, declared)
     merged_declared = merge_gaps(new)   # merged among themselves
+    unexplained = 0   # rows without a value outside the declared gaps, under detect = :none
     if cadence_used === nothing
-        unexplained = undeclared_missing_rows(rs, observed, t, merged_declared, span64)
+        unexplained = undeclared_missing_rows(
+            rs, observed, t, merged_declared, span64, step64)
         unexplained == 0 ||
             @warn "detect = :none takes the record as complete outside the declared gaps, yet rows without a value lie outside them; the waits across them count as exact" rows=unexplained
     end
@@ -1051,10 +1118,14 @@ function quantized_series(rs::RawSeries, digits::Integer; detect::Symbol = :cade
         time_unit = rs.time_unit, epoch = rs.epoch, record = record, step = step64,
         span = span64)
     if cadence_used === nothing && step64 !== nothing
-        # samples lost without a row leave no trace but an instant of the lattice
-        silent = sum(r.positions for r in stretches(s)) - length(s)
-        silent == 0 ||
-            @info "detect = :none with a declared sampling step: instants of the lattice outside the declared gaps hold no observation and are taken as observed silence" instants=silent
+        # samples lost without a row leave no trace but an instant of the lattice; the
+        # instants are counted in Int128, which an Int64 span cannot overflow, and the
+        # rows without a value reported above are not counted again
+        lattice = sum((Int128(r.last) - r.start) ÷ step64 + 1 for r in stretches(s);
+            init = Int128(0))
+        silent = lattice - length(s) - unexplained
+        silent > 0 &&
+            @info "detect = :none with a declared sampling step: instants of the lattice without a row lie outside the declared gaps and hold no observation; they are taken as observed silence" instants=silent
     end
     return s
 end
@@ -1070,10 +1141,14 @@ otherwise the index series declares none. When `s` declares an observation span
 `[a, b)`, the span of the index series runs over the ordinals of the rows of
 `rs` whose time lies in `[a, b)`; otherwise it is not declared. Gaps of `s` other than detected ones are carried over with their
 kinds and sources, mapped to the ordinals of the rows they cover; a gap that
-covers no row of `rs` (a closure, a stretch of the clock without rows) closes.
-With `detect = true` the runs of rows without a value outside the carried gaps
-become detected gaps (cadence 1). The record gains an `index_axis` step with
-the numbers of carried and closed gaps.
+covers no row of `rs` (a closure, a stretch of the clock without rows) closes,
+the waits across it counting no time, and the closed gaps are logged by kind.
+On the index axis the samples of the source are the rows of `rs`, so a sample
+that was lost must have a row (a row without a value) for its gap to keep a
+slot; an interval in which the source produced no sample (a closure) rightly
+closes. With `detect = true` the runs of rows without a value outside the
+carried gaps become detected gaps (cadence 1). The record gains an
+`index_axis` step with the numbers of carried and closed gaps.
 """
 function index_series(rs::RawSeries, s::QuantizedSeries; detect::Bool = true)
     observed_rows = findall(!ismissing, rs.values)
@@ -1096,18 +1171,22 @@ function index_series(rs::RawSeries, s::QuantizedSeries; detect::Bool = true)
     end
     mapped = GapEntry{Int64}[]
     n_closed = 0
+    closed = Dict{String, Int}()   # closed gaps by kind
     for ((a, b), kind, src) in zip(s.gaps, s.gap_kinds, s.gap_sources)
         kind == "detected" && continue
         lo = searchsortedfirst(row_times, a)
         hi = searchsortedfirst(row_times, b) - 1
         if hi < lo
             n_closed += 1
+            closed[kind] = get(closed, kind, 0) + 1
             continue
         end
         push!(mapped,
             (start = Int64(lo - first_row + 1), stop = Int64(hi - first_row + 2),
                 kind = kind, source = src))
     end
+    n_closed > 0 &&
+        @info "on the index axis a gap that covers no row of the input closes, and the waits across it count no time" closed
     entries = merge_gaps(mapped)
     # a step declared on the clock makes the row ordinal the declared lattice
     step = s.step === nothing ? nothing : 1

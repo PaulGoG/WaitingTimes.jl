@@ -32,7 +32,8 @@ using ..Preprocessing: RawSeries, apply_steps, index_series, quantized_series,
                        read_gap_intervals, read_gap_span, read_series, resolution_digits,
                        suggest_digits
 using ..Storage: MANIFEST_FILE, SOURCE_FILE, censoring_path, partition_path, read_index,
-                 read_series_files, write_censoring, write_collection_readme,
+                 read_series_files, series_declarations, write_censoring,
+                 write_collection_readme,
                  write_distribution,
                  write_index, write_series_files, write_summary, write_waiting_times
 using ..Monitoring: run_progress, with_run_logging
@@ -320,7 +321,7 @@ function prepare(settings::Settings)
     declared = isempty(settings.declared_gaps) ? Tuple{Int64, Int64}[] :
                read_gap_intervals(settings.declared_gaps)
     span = isempty(settings.declared_gaps) ? nothing : read_gap_span(settings.declared_gaps)
-    check_declarations(rs, settings, span)
+    check_declarations(rs, settings, span, declared)
     # Int32 values only where q_n + d stays within Int32 for every configured threshold
     δ_max = settings.threshold_mode === :explicit ? maximum(settings.threshold_values) :
             settings.threshold_max
@@ -365,10 +366,15 @@ end
 
 """
 Refuse, naming the configuration key or the file, a declared sampling step that
-a spacing of the observations of `rs` does not follow, and a declared
-observation span that does not hold them.
+a spacing of the observations of `rs` does not follow, a declared observation
+span that does not hold them, and an interval of `declared` (the gaps of the
+file `settings.declared_gaps`, pairs or named tuples with `start` and `stop`)
+that lies outside the observation span (the declared `span`, else from the
+first to the last observation) or contains an observation. Spacings are tested
+in `Int128`, so that one beyond `typemax(Int64)` that is a multiple of the step
+passes here; the series constructor refuses a record of that extent.
 """
-function check_declarations(rs, settings::Settings, span)
+function check_declarations(rs, settings::Settings, span, declared = ())
     observed = findall(!ismissing, rs.values)
     isempty(observed) && return nothing            # refused when the series is built
     row_times = rs.times
@@ -379,19 +385,40 @@ function check_declarations(rs, settings::Settings, span)
     if step !== nothing
         for k in 2:length(observed)
             a, b = t[k - 1], t[k]
-            rem(b - a, step) == 0 || throw(ArgumentError(
+            spacing = Int128(b) - Int128(a)   # cannot wrap
+            rem(spacing, step) == 0 || throw(ArgumentError(
                 "[input] sampling_step = $step: the observations at $a and $b (rows " *
                 "$(observed[k - 1]) and $(observed[k]) of the prepared input) are " *
-                "$(b - a) apart, not a multiple of it",
+                "$spacing apart, not a multiple of it",
             ))
         end
     end
+    t_first, t_last = first(t), last(t)
     if span !== nothing
-        t_first, t_last = first(t), last(t)
         (span[1] <= t_first && span[2] > t_last) || throw(ArgumentError(
             "span = [$(span[1]), $(span[2])] of $(settings.declared_gaps) does not hold " *
             "the observations, which run from $t_first to $t_last",
         ))
+    end
+    file = settings.declared_gaps
+    for iv in declared
+        a, b = iv isa NamedTuple ? (iv.start, iv.stop) : (iv[1], iv[2])
+        # [a, b) within the span: b <= stop, or b - 1 <= t_last in Int128, which cannot wrap
+        inside = span === nothing ? (a >= t_first && Int128(b) - 1 <= t_last) :
+                 (a >= span[1] && b <= span[2])
+        inside || throw(ArgumentError(
+            span === nothing ?
+            "$file: the declared gap [$a, $b) lies outside the observation span, " *
+            "which runs from the first observation at $t_first to the last at $t_last" :
+            "$file: the declared gap [$a, $b) lies outside the observation span " *
+            "[$(span[1]), $(span[2]))",
+        ))
+        i = searchsortedfirst(t, a)
+        i <= length(t) && t[i] < b &&
+            throw(ArgumentError(
+                "$file: the declared gap [$a, $b) contains the observation at $(t[i]) " *
+                "(row $(observed[i]) of the prepared input)",
+            ))
     end
     return nothing
 end
@@ -712,24 +739,38 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Refuse to extend the collection in `dir` when the series `s` prepared in this
-session differs from the one stored there in values, times or gap intervals.
+Refuse to extend the collection in `dir`, whose metadata `meta` have been read,
+when the series `s` prepared in this session differs from the one stored there
+in values, times, gap intervals, gap kinds, gap sources, declared sampling step
+or declared observation span. The stored series is read as the collection
+states it, with the declared step and span of the `[series]` table of `meta`
+([`load_series`](@ref WaitingTimes.Storage.load_series) restores the same), and
+the message names what differs.
 The identifiers hash the configuration, not the series: a change of the
 preprocessing code between two sessions can give another series under the same
 identifier, and its
 distributions must not join those already written. Throws `ArgumentError`.
 """
-function check_stored_series(dir::AbstractString, s::QuantizedSeries)
-    # with the declared step and span, inside which the stored gaps lie
-    stored = read_series_files(dir, s.digits, s.time_unit; step = s.step, span = s.span)
-    (stored.values == s.values && stored.times == s.times && stored.gaps == s.gaps) ||
-        throw(ArgumentError(
-            "the series prepared from this configuration differs from the one stored in " *
-            "$dir ($(length(s)) against $(length(stored)) observations, " *
-            "$(length(s.gaps)) against $(length(stored.gaps)) gaps): the collection was " *
-            "written from another input or by another version of the preprocessing; " *
-            "move it aside to generate it again",
-        ))
+function check_stored_series(dir::AbstractString, s::QuantizedSeries, meta::AbstractDict)
+    # the stored gaps lie inside the stored span, on the stored step
+    step, span = series_declarations(meta, joinpath(dir, "metadata.toml"))
+    stored = read_series_files(dir, s.digits, s.time_unit; step = step, span = span)
+    differing = String[]
+    stored.values == s.values || push!(differing, "values")
+    stored.times == s.times || push!(differing, "times")
+    stored.gaps == s.gaps || push!(differing, "gap intervals")
+    stored.gap_kinds == s.gap_kinds || push!(differing, "gap kinds")
+    stored.gap_sources == s.gap_sources || push!(differing, "gap sources")
+    stored.step == s.step || push!(differing, "declared step")
+    stored.span == s.span || push!(differing, "declared span")
+    isempty(differing) || throw(ArgumentError(
+        "the series prepared from this configuration differs from the one stored in " *
+        "$dir in its $(join(differing, ", ")) ($(length(s)) against " *
+        "$(length(stored)) observations, $(length(s.gaps)) against " *
+        "$(length(stored.gaps)) gaps): the collection was " *
+        "written from another input or by another version of the preprocessing; " *
+        "move it aside to generate it again",
+    ))
     return nothing
 end
 
@@ -828,7 +869,7 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
         partitions = joinpath(dir, "distributions")
         stored = isfile(joinpath(dir, "series.toml")) ||
                  (isdir(partitions) && !isempty(readdir(partitions)))
-        stored && check_stored_series(dir, s)
+        stored && check_stored_series(dir, s, meta)
 
         alg = kernel
         thresholds = threshold_list(settings, s)
