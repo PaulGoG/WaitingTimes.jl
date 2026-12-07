@@ -206,6 +206,32 @@ function check_gap_kind(kind::AbstractString)
     return kind
 end
 
+"""
+Sampling step `step` converted to the time type `Tt`; a step outside the range
+of `Tt` is refused with an `ArgumentError` before the conversion, as below 1 or
+as beyond `typemax(Tt)`. A step below 1 that fits `Tt` is left to the checks of
+the caller.
+"""
+function checked_step(::Type{Tt}, step::Integer) where {Tt}
+    typemin(Tt) <= step <= typemax(Tt) && return Tt(step)
+    step >= 1 || throw(ArgumentError("the sampling step must be at least 1, got $step"))
+    throw(ArgumentError("the sampling step $step exceeds typemax($Tt) = $(typemax(Tt))"))
+end
+
+"""
+Interval `(a, b)` converted to the time type `Tt`; an end outside the range of
+`Tt` is refused with an `ArgumentError` that names the interval as `what`,
+before the conversion.
+"""
+function checked_interval(::Type{Tt}, what::AbstractString, a, b) where {Tt}
+    (typemin(Tt) <= a <= typemax(Tt) && typemin(Tt) <= b <= typemax(Tt)) ||
+        throw(ArgumentError(
+            "$what [$a, $b) reaches outside the range [$(typemin(Tt)), $(typemax(Tt))] " *
+            "of the time type $Tt",
+        ))
+    return (Tt(a), Tt(b))
+end
+
 "gaps non-empty, sorted, disjoint, free of observations and inside the span `[first_instant, last_instant]`"
 function validate_gaps(gaps::AbstractVector{Tuple{Tt, Tt}}, times::AbstractVector{Tt},
         first_instant::Tt, last_instant::Tt) where {Tt}
@@ -233,6 +259,8 @@ default to `"declared"` and their sources to empty; every gap lies inside the
 observation span. `time_unit` defaults to `:sample`. `step` declares the
 sampling step and `span` the observation span `(start, stop)`, both in the time
 unit of `times` (see [`QuantizedSeries`](@ref)); `nothing` declares neither.
+A step or a span end outside the range of the time type is refused with an
+`ArgumentError` before it is converted.
 """
 function QuantizedSeries(
         values::AbstractVector{Tv}, times::AbstractVector{Tt}, digits::Integer;
@@ -246,8 +274,10 @@ function QuantizedSeries(
         Tv <: Integer, Tt <: Integer}
     return QuantizedSeries{Tv, Tt}(Vector{Tv}(values), Vector{Tt}(times),
         Vector{Tuple{Tt, Tt}}(gaps), Vector{String}(gap_kinds), Vector{String}(gap_sources),
-        digits, time_unit, epoch, record, step === nothing ? nothing : Tt(step),
-        span === nothing ? nothing : (Tt(span[1]), Tt(span[2])))
+        digits, time_unit, epoch, record, step === nothing ? nothing :
+                                          checked_step(Tt, step),
+        span === nothing ? nothing :
+        checked_interval(Tt, "the observation span", span[1], span[2]))
 end
 
 """
@@ -262,7 +292,8 @@ missing samples inside the record become gaps (`cadence = 1`, or the declared
 `cadence` is given, and with a declared step, which states a sampled source,
 the cadence defaults to it. `step` and `span` declare the sampling step and the observation span (see
 [`QuantizedSeries`](@ref)); detection measures the silences of the span on the
-lattice of the step ([`detect_gaps`](@ref)). Detected gaps have the kind
+lattice of the step ([`detect_gaps`](@ref)); a step or a span end outside the
+range of `Int64`, the time type, is refused with an `ArgumentError`. Detected gaps have the kind
 `"detected"` and the base name of the record's source as their source. Values
 are quantised with [`quantize`](@ref) and narrowed to `Int32` when possible
 (`narrow`).
@@ -287,8 +318,9 @@ function QuantizedSeries(x::AbstractVector{<:Union{Missing, Real}}, digits::Inte
     end
     q64 = quantize(collect(skipmissing(x)), digits)
     q = narrow ? narrow_integer(q64) : q64
-    step64 = step === nothing ? nothing : Int64(step)
-    span64 = span === nothing ? nothing : (Int64(span[1]), Int64(span[2]))
+    step64 = step === nothing ? nothing : checked_step(Int64, step)
+    span64 = span === nothing ? nothing :
+             checked_interval(Int64, "the observation span", span[1], span[2])
     gaps = cadence === nothing ? Tuple{Int64, Int64}[] :
            detect_gaps(t, cadence; step = step64, span = span64)
     parameters = Dict{String, Any}("digits" => Int(digits), "cadence" => cadence,

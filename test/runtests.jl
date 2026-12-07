@@ -1350,5 +1350,6 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
     include("preprocessing_tests.jl")
     include("contract_tests.jl")
     include("observation_tests.jl")
+    include("boundary_tests.jl")
     include("record_tests.jl")
 end

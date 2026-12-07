@@ -74,7 +74,8 @@ observed time holding the index (the exact class of [`classify`](@ref)). With
 counted as right-censored, as [`WaitingTimeDistribution`](@ref) states for each
 mode, which reproduces the snapshot of an [`OnlineWaitingTimes`](@ref)
 estimator with the same horizon on a series without gaps (a stream counts
-every resolved wait as exact).
+every resolved wait as exact). A horizon below 1 or above `typemax(Int64)`, the
+type in which the distribution records it, is refused with an `ArgumentError`.
 """
 function empirical_distribution(
         τ::AbstractVector{Tt}, δ::Threshold, s::QuantizedSeries{Tv, Tt};
@@ -90,7 +91,8 @@ Empirical distribution from waiting times whose classes ([`classify`](@ref))
 are already known. `class` must be the classification `classify(τ, s)` gives at
 every candidate index; any other is refused with an `ArgumentError`, and
 waiting times or classes of another length than the series with a
-`DimensionMismatch`. `class` is left unchanged: the waits a `horizon` censors
+`DimensionMismatch`, a `horizon` below 1 or above `typemax(Int64)` with an
+`ArgumentError`. `class` is left unchanged: the waits a `horizon` censors
 are counted in `n_right_censored` of the result, censored at the horizon, while
 [`censoring_counts`](@ref) of `class` describes the record without one.
 """
@@ -102,6 +104,11 @@ function empirical_distribution(
         throw(ArgumentError("mode must be :elapsed or :exact, got :$mode"))
     horizon === nothing || horizon >= 1 ||
         throw(ArgumentError("horizon must be at least 1, got $horizon"))
+    # the field horizon is an Int64
+    horizon === nothing || horizon <= typemax(Int64) ||
+        throw(ArgumentError(
+            "horizon must be at most typemax(Int64) = $(typemax(Int64)), got $horizon",
+        ))
     length(class) == length(τ) ||
         throw(DimensionMismatch("$(length(class)) classes for $(length(τ)) waiting times"))
     length(τ) == length(s) ||
@@ -244,10 +251,13 @@ likewise, whatever censoring time is computed from the record. The bounds of
 [`classify`](@ref) do not depend on these conditions; they rest on the
 completeness of the record outside its gaps alone (Pipeline page). Returns the distinct
 times in increasing order and their counts. Another `mode` is refused with an
-`ArgumentError`.
+`ArgumentError`, a `class` of another length than `s` with a `DimensionMismatch`.
 """
 function censoring_counts(class::AbstractVector{UInt8},
         s::QuantizedSeries{Tv, Tt}, mode::Symbol) where {Tv, Tt}
+    length(class) == length(s) || throw(DimensionMismatch(
+        "$(length(class)) classes for $(length(s)) observations",
+    ))
     times = s.times
     candidates = 1:(length(class) - 1)
     bounds = if mode === :exact
@@ -353,8 +363,8 @@ $(TYPEDSIGNATURES)
 
 Two-sample Kolmogorov–Smirnov distance ``\\sup_k |F_a(k) - F_b(k)|`` between
 the cumulative distributions of two waiting-time distributions on the same
-time unit, evaluated exactly on the union of their integer supports; `NaN`
-when either is empty.
+time unit, evaluated exactly on the union of their integer supports over the
+full range of their time types; `NaN` when either is empty.
 """
 function ks_distance(a::WaitingTimeDistribution, b::WaitingTimeDistribution)
     a.time_unit === b.time_unit || throw(ArgumentError(
@@ -363,9 +373,17 @@ function ks_distance(a::WaitingTimeDistribution, b::WaitingTimeDistribution)
     (isempty(a.support) || isempty(b.support)) && return NaN
     i = j = 1
     Fa = Fb = D = 0.0
-    while i <= length(a.support) || j <= length(b.support)
-        k = min(i <= length(a.support) ? a.support[i] : typemax(Int64),
-            j <= length(b.support) ? b.support[j] : typemax(Int64))
+    na, nb = length(a.support), length(b.support)
+    while i <= na || j <= nb
+        # smallest head among the supports not exhausted; comparisons across
+        # integer types are exact, so no common type is formed
+        k = if i > na
+            b.support[j]
+        elseif j > nb
+            a.support[i]
+        else
+            a.support[i] <= b.support[j] ? a.support[i] : b.support[j]
+        end
         if i <= length(a.support) && a.support[i] == k
             Fa = a.cdf[i]
             i += 1

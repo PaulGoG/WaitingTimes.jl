@@ -58,11 +58,17 @@ end
 
 # --- detection -----------------------------------------------------------------
 
-"sorted union of the intervals `declared` (pairs or named tuples) as disjoint `(start, stop)` pairs"
+"""
+Sorted union of the intervals `declared` (pairs or named tuples) as disjoint
+`(start, stop)` pairs of the time type `Tt`; an interval reaching outside the
+range of `Tt` is refused with an `ArgumentError`.
+"""
 function declared_union(::Type{Tt}, declared) where {Tt}
     intervals = Tuple{Tt, Tt}[]
     for iv in declared
-        a, b = iv isa NamedTuple ? (Tt(iv.start), Tt(iv.stop)) : (Tt(iv[1]), Tt(iv[2]))
+        a, b = iv isa NamedTuple ?
+               checked_interval(Tt, "declared interval", iv.start, iv.stop) :
+               checked_interval(Tt, "declared interval", iv[1], iv[2])
         a < b && push!(intervals, (a, b))
     end
     sort!(intervals)
@@ -145,28 +151,38 @@ keep their extent. `declared` holds `(start, stop)` pairs or named tuples with
 `start` and `stop`, which may overlap. `cadence` and `step` are in the unit of
 `times`, `cadence` at least 1 and at least the step. The gaps are returned
 sorted, as `(start, stop)` pairs in that unit, each the half-open interval
-`[start, stop)`.
+`[start, stop)`. Times that do not strictly increase, and a step, a span end or
+a declared interval end outside the range of the time type, are refused with an
+`ArgumentError`.
 """
 function detect_gaps(times::AbstractVector{Tt}, cadence::Integer; declared = (),
         step::Union{Nothing, Integer} = nothing,
         span::Union{Nothing, Tuple{Integer, Integer}} = nothing) where {Tt <: Integer}
     cadence >= 1 || throw(ArgumentError("cadence must be at least 1, got $cadence"))
+    Δ = one(Tt)
     if step !== nothing
         step >= 1 ||
             throw(ArgumentError("the sampling step must be at least 1, got $step"))
         cadence >= step || throw(ArgumentError(
             "cadence $cadence is below the sampling step $step",
         ))
+        Δ = checked_step(Tt, step)
     end
     gaps = Tuple{Tt, Tt}[]
     isempty(times) && return gaps
+    for k in 2:length(times)
+        times[k] > times[k - 1] || throw(ArgumentError(
+            "times must be strictly increasing; violated at index $k " *
+            "(t[$(k - 1)] = $(times[k - 1]), t[$k] = $(times[k]))",
+        ))
+    end
     t1, tN = first(times), last(times)
     if span !== nothing
+        checked_interval(Tt, "the observation span", span[1], span[2])
         (span[1] <= t1 && span[2] > tN) || throw(ArgumentError(
             "the observation span [$(span[1]), $(span[2])) does not hold the observations [$t1, $tN]",
         ))
     end
-    Δ = step === nothing ? one(Tt) : Tt(step)
     # Δ(|U| + 1) > cadence ⟺ |U| ≥ fld(cadence, Δ), for positive integers
     needed = fld(cadence, Δ)
     cover = declared_union(Tt, declared)
@@ -177,7 +193,6 @@ function detect_gaps(times::AbstractVector{Tt}, cadence::Integer; declared = (),
     for k in 2:length(times)
         # times[k - 1] < times[k], so times[k - 1] + 1 cannot wrap; the width of the
         # region may exceed typemax(Tt) and is counted in the widened type
-        times[k - 1] < times[k] || continue
         j = detect_in_region!(gaps, pieces, times[k - 1] + one(Tt), times[k], cover, j,
             t1, Δ, needed)
     end
@@ -298,21 +313,26 @@ end
 """
 Declared gap entries of the time type `Tt` from `intervals`: `(start, stop)`
 pairs, which take `kind` and `source`, or named tuples `(start, stop, kind,
-source)`. A kind outside [`GAP_KINDS`](@ref), the kind `"detected"` or an empty
-interval is refused with an `ArgumentError`.
+source)`. A kind outside [`GAP_KINDS`](@ref), a kind of which `"detected"` is
+one of the `+`-joined parts, an interval reaching outside the range of `Tt` or
+an empty interval is refused with an `ArgumentError`.
 """
 function declared_entries(::Type{Tt}, intervals; kind::AbstractString = "declared",
         source::AbstractString = "") where {Tt}
     entries = GapEntry{Tt}[]
     for iv in intervals
+        a, b = iv isa NamedTuple ? checked_interval(Tt, "declared gap", iv.start, iv.stop) :
+               checked_interval(Tt, "declared gap", iv[1], iv[2])
         entry = iv isa NamedTuple ?
-                (start = Tt(iv.start), stop = Tt(iv.stop),
+                (start = a, stop = b,
             kind = String(get(iv, :kind, kind)), source = String(get(iv, :source, source))) :
-                (start = Tt(iv[1]), stop = Tt(iv[2]),
-            kind = String(kind), source = String(source))
+                (start = a, stop = b, kind = String(kind), source = String(source))
         check_gap_kind(entry.kind)
         entry.kind == "detected" &&
             throw(ArgumentError("declared gaps cannot have the kind \"detected\""))
+        "detected" in split(entry.kind, '+') && throw(ArgumentError(
+            "declared gaps cannot have a kind that joins \"detected\", got $(repr(entry.kind))",
+        ))
         entry.start < entry.stop ||
             throw(ArgumentError("declared gap [$(entry.start), $(entry.stop)) is empty"))
         push!(entries, entry)
@@ -333,9 +353,11 @@ Copy of the series with `intervals` `[start, stop)` merged into its gap list
 (declared gaps from schedules, session boundaries, producer gap tables or
 quality logs). `intervals` holds `(start, stop)` pairs in the time unit of `s`,
 which take `kind` and `source`, or named tuples `(start, stop, kind, source)`.
-Kinds are those of [`GAP_KINDS`](@ref) other than `"detected"`. An interval may
-lie anywhere in the observation span of `s`; one containing an observation or
-reaching outside the span is rejected. Overlapping intervals are merged as
+Kinds are those of [`GAP_KINDS`](@ref) other than `"detected"`, alone or joined
+by `+`. An interval may lie anywhere in the observation span of `s`; one
+containing an observation or reaching outside the span is rejected, one reaching
+outside the range of the time type with an `ArgumentError` before it is
+converted. Overlapping intervals are merged as
 described in [`merge_gaps`](@ref): a declared interval keeps its extent, and a
 detected gap it overlaps is cut around it, the parts that hide no instant of
 the sampling lattice being dropped. The cadence is not applied again, since the
@@ -438,27 +460,27 @@ end
 
 "one stretch of observed time, as `stretches` returns it"
 const Stretch{Tt} = NamedTuple{
-    (:start, :last, :positions, :first, :lastindex, :kind_before, :kind_after),
-    Tuple{Tt, Tt, Int, Int, Int, String, String}}
+    (:start, :last, :first, :lastindex, :kind_before, :kind_after),
+    Tuple{Tt, Tt, Int, Int, String, String}}
 
-"the stretch `[o, e]` of `times` on a lattice of step `Δ`, bounded by gaps of the given kinds"
-function stretch(times::AbstractVector{Tt}, o::Tt, e::Tt, Δ::Tt, kind_before::String,
+"the stretch `[o, e]` of `times`, bounded by gaps of the given kinds"
+function stretch(times::AbstractVector{Tt}, o::Tt, e::Tt, kind_before::String,
         kind_after::String) where {Tt}
-    return (start = o, last = e, positions = Base.checked_add(Int((e - o) ÷ Δ), 1),
-        first = searchsortedfirst(times, o), lastindex = searchsortedlast(times, e),
-        kind_before = kind_before, kind_after = kind_after)::Stretch{Tt}
+    return (start = o, last = e, first = searchsortedfirst(times, o),
+        lastindex = searchsortedlast(times, e), kind_before = kind_before,
+        kind_after = kind_after)::Stretch{Tt}
 end
 
 """
 Stretches of observed time of `s`, in order: the maximal runs of consecutive
 instants of the observable set, the instants of the lattice
 ``t_1 + Δ_b\\mathbb{Z}`` (``Δ_b`` the declared step, else 1) in the observation
-span that lie in no gap. Named tuples `(start, last, positions, first,
-lastindex, kind_before, kind_after)`: the first and last observable instants,
-the number of lattice instants, the indices of the first and last observation
-inside (`lastindex = first - 1` when the stretch holds none, `first` then being
-the index of the next observation or ``N + 1``), and the kinds of the bounding
-gaps (empty at the ends of the span). Only gaps that hide a lattice instant
+span that lie in no gap. Named tuples `(start, last, first, lastindex,
+kind_before, kind_after)`: the first and last observable instants, the indices
+of the first and last observation inside (`lastindex = first - 1` when the
+stretch holds none, `first` then being the index of the next observation or
+``N + 1``), and the kinds of the bounding gaps (empty at the ends of the span).
+Only gaps that hide a lattice instant
 bound a stretch; consecutive ones with no observable instant between them bound
 one side, which takes the kind of the nearest. ``O(G \\log N)`` for ``G`` gaps.
 """
@@ -477,7 +499,7 @@ function stretches(s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
         p = first_hidden_instant(a, b, t1, Δ)
         p === nothing && continue
         kind = s.gap_kinds[g]
-        p > cursor && push!(out, stretch(times, cursor, p - Δ, Δ, kind_before, kind))
+        p > cursor && push!(out, stretch(times, cursor, p - Δ, kind_before, kind))
         kind_before = kind
         q = last_lattice_instant(b - one(Tt), t1, Δ)
         if hi - q < Δ
@@ -486,7 +508,7 @@ function stretches(s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
         end
         cursor = q + Δ
     end
-    remaining && push!(out, stretch(times, cursor, o_last, Δ, kind_before, ""))
+    remaining && push!(out, stretch(times, cursor, o_last, kind_before, ""))
     return out
 end
 
@@ -520,12 +542,19 @@ hides a lattice instant. `first` and `last` are the indices of its first and
 last observation (`last = first - 1` when it holds none, as on an event-driven
 record), `[start, stop)` runs from its first observable instant to one time
 unit after its last, `positions` is its number of lattice instants, and the
-kinds are those of the bounding gaps (empty at the ends of the span). A segment
-ending at `typemax(Int64)`, whose stop does not fit, raises an `OverflowError`.
+kinds are those of the bounding gaps (empty at the ends of the span). Two kinds
+of segment are refused: one ending at the largest value of the time type, whose
+`stop` does not fit (an `OverflowError`; `stop` takes the type of
+`last + 1`, so a time type narrower than `Int` does not overflow), and one of
+more than `typemax(Int64)` lattice instants, whose `positions` does not fit an
+`Int` (an `OverflowError`, or an `InexactError` from a time type with values
+beyond `typemax(Int64)`).
 """
 function segment_runs(s::QuantizedSeries)
+    Δ = bound_step(s)
     return [(first = r.first, last = r.lastindex, start = r.start,
-                stop = Base.checked_add(r.last, 1), positions = r.positions,
+                stop = Base.checked_add(r.last, 1),
+                positions = Base.checked_add(Int((r.last - r.start) ÷ Δ), 1),
                 kind_before = r.kind_before, kind_after = r.kind_after)
             for r in stretches(s)]
 end
@@ -535,9 +564,11 @@ $(TYPEDSIGNATURES)
 
 Numbers of observations in the segments of `s` (see [`segment_table`](@ref)),
 in record order; they sum to `length(s)`, and a segment of an event-driven
-record may hold none.
+record may hold none. Counted from the observation indices of the stretches of
+observed time alone, so that every valid series has them, also one whose
+[`segment_table`](@ref) is refused.
 """
-segment_lengths(s::QuantizedSeries) = [r.last - r.first + 1 for r in segment_runs(s)]
+segment_lengths(s::QuantizedSeries) = [r.lastindex - r.first + 1 for r in stretches(s)]
 
 """
 $(TYPEDSIGNATURES)
@@ -556,8 +587,12 @@ is a gap, each segment holds `length` consecutive samples (`positions == length`
 when the step is declared), and the admissible-start weight of the `:exact`
 convention is ``\\sum_s (\\mathrm{length}_s - k/Δ)_+`` for a wait of ``k`` time
 units, ``Δ`` the sampling period; [`admissible_starts`](@ref) gives it in
-general. A segment ending at `typemax(Int64)`, whose stop does not fit, raises
-an `OverflowError`.
+general. Two kinds of segment are refused: one ending at
+the largest value of the time type, whose `stop` does not fit (an
+`OverflowError`; a time type narrower than `Int` does not overflow), and one of
+more than `typemax(Int64)` lattice instants, whose `positions` does not fit an
+`Int` (an `OverflowError`, or an `InexactError` from a time type with values
+beyond `typemax(Int64)`).
 """
 function segment_table(s::QuantizedSeries)
     return [(start = r.start, stop = r.stop, length = r.last - r.first + 1,
@@ -592,11 +627,18 @@ censored at the last observable instant of the record (see
 [`WaitingTimeDistribution`](@ref)). Index `N` is never a candidate and is
 reported as right-censored with both bounds zero. `class` is a
 `Vector{UInt8}`; `lower` and `upper` are in the time unit of `s`, with the
-element type of `s.times`.
+element type of `s.times`. A negative waiting time is refused with an
+`ArgumentError` naming its index.
 """
 function classify(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
     N = length(s)
     length(τ) == N || throw(DimensionMismatch("τ has length $(length(τ)), series has $N"))
+    if !(Tt <: Unsigned)
+        for n in 1:N
+            τ[n] >= 0 ||
+                throw(ArgumentError("waiting time $(τ[n]) of index $n is negative"))
+        end
+    end
     C = stretch_horizons(s)
     class = Vector{UInt8}(undef, N)
     lower = Vector{Tt}(undef, N)

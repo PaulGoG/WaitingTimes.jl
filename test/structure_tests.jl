@@ -352,7 +352,8 @@ end
     @test d.n == 4 && d.record_length == 6 && d.first_time == 1 && d.last_time == 6
     @test d.min == 1.0 && d.max == 5.0 && d.mean == 2.75 && d.median == 2.5 &&
           d.digits == 1 && d.sampling_step == 1 && d.n_segments == 2 && d.n_gaps == 1
-    @test d.gap_share ≈ 2 / 5 && d.gaps_by_kind["hole"] == (count = 1, share = 2 / 5)
+    # two units of the span [1, 7), which runs to one unit after the last observation
+    @test d.gap_share ≈ 1 / 3 && d.gaps_by_kind["hole"] == (count = 1, share = 2 / 6)
     @test occursin("hole", sprint(show, MIME("text/plain"), d)) &&
           occursin("4 observations", sprint(show, d))
     fig = WaitingTimes.plot_values(QuantizedSeries(round.(randn(StableRNG(3), 500); digits = 2), 2))
