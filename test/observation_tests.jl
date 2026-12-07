@@ -246,13 +246,14 @@
         @test WT.merge_gaps(merged) == merged
         inside = WT.merge_gaps([gap(2, 4, "detected"), gap(0, 10, "gap")])
         @test [(e.start, e.stop, e.kind) for e in inside] == [(0, 10, "gap")]
-        # declarations among themselves merge as before: overlapping ones join their
-        # kinds, touching ones merge only when of one kind
+        # declarations among themselves: overlapping ones join their kinds, touching
+        # ones merge when they have a kind in common ([6, 8) with the session of
+        # [0, 6)) and stay apart otherwise ([8, 9))
         joined = WT.merge_gaps([
             gap(0, 4, "hole"), gap(2, 6, "session"), gap(6, 8, "session"),
             gap(8, 9, "gap")])
         @test [(e.start, e.stop, e.kind) for e in joined] ==
-              [(0, 6, "session+hole"), (6, 8, "session"), (8, 9, "gap")]
+              [(0, 8, "session+hole"), (8, 9, "gap")]
     end
 
     @testset "Brute force on the lattice" begin
@@ -485,6 +486,65 @@
         joined = WT.merge_gaps([gap(0, 5, "session"), gap(1, 4, "hole"),
             gap(5, 8, "session"), gap(6, 9, "hole")])
         @test [(e.start, e.stop, e.kind) for e in joined] == [(0, 9, "session+hole")]
+
+        # a kind is the set of its parts: touching entries merge when the sets
+        # intersect, in whatever order the entries are given or declared
+        ent(a, b, kind, source) = (start = a, stop = b, kind = kind, source = source)
+        Entry = WT.GapEntry{Int}
+        A, B, C = ent(0, 5, "hole", "a"), ent(5, 10, "hole", "b"),
+        ent(5, 10, "session", "c")
+        one = [(0, 10, "session+hole", "a;b;c")]
+        @test tuples(WT.merge_gaps(Entry[A, B, C])) == one
+        @test tuples(WT.merge_gaps(Entry[C, B, A])) == one
+        @test tuples(WT.merge_gaps(Entry[A; WT.merge_gaps(Entry[B, C])])) == one
+        @test tuples(WT.merge_gaps(Entry[WT.merge_gaps(Entry[A, B]); C])) == one
+        base = QuantizedSeries([0, 0], [-5, 20], 0)
+        listed(q) = collect(zip(q.gaps, q.gap_kinds, q.gap_sources))
+        whole = [((0, 10), "session+hole", "a;b;c")]
+        @test listed(declare_gaps(base, [A, B, C])) == whole
+        @test listed(declare_gaps(declare_gaps(base, [B, C]), [A])) == whole
+        @test listed(declare_gaps(declare_gaps(base, [A, B]), [C])) == whole
+        # the names of the kinds exchanged
+        @test tuples(WT.merge_gaps(Entry[
+            ent(0, 5, "session", "a"), ent(5, 10, "session", "b"),
+            ent(5, 10, "hole", "c")])) == one
+        # no common kind: apart; a kind gained by an overlap lets a touching entry merge
+        @test tuples(WT.merge_gaps(Entry[A, ent(5, 10, "session", "c")])) ==
+              [(0, 5, "hole", "a"), (5, 10, "session", "c")]
+        @test tuples(WT.merge_gaps(Entry[
+            A, ent(5, 10, "session", "c"), ent(7, 12, "gap", "d"),
+            ent(10, 15, "hole", "e")])) == [(0, 15, "session+gap+hole", "a;c;d;e")]
+        # the kind of a gap read without one stays in the union, last
+        unknown = Entry[ent(0, 5, "unknown", "e"), ent(5, 10, "unknown", "g"),
+            ent(2, 4, "hole", "f")]
+        @test tuples(WT.merge_gaps(unknown)) == [(0, 10, "hole+unknown", "e;f;g")]
+        @test tuples(WT.merge_gaps(Entry[WT.merge_gaps(unknown[1:2]); unknown[3]])) ==
+              [(0, 10, "hole+unknown", "e;f;g")]
+        @test WT.check_gap_kind("hole+unknown") == "hole+unknown"
+        @test_throws ArgumentError WT.check_gap_kind("hole+other")
+        # sources: sorted and distinct, whether or not the entry merges
+        @test tuples(WT.merge_gaps(Entry[ent(0, 5, "hole", "q;p;q")])) ==
+              [(0, 5, "hole", "p;q")]
+        first_hole, closure, second_hole = ent(0, 5, "hole", "p"),
+        ent(5, 10, "session", "r"),
+        ent(5, 12, "hole", "q")
+        @test tuples(WT.merge_gaps(Entry[first_hole, closure, second_hole])) ==
+              [(0, 12, "session+hole", "p;q;r")]
+        @test tuples(WT.merge_gaps(Entry[WT.merge_gaps(Entry[first_hole, second_hole]);
+                                         closure])) ==
+              [(0, 12, "session+hole", "p;q;r")]
+        # random entries: a split into successive calls gives the entries of one call
+        kinds = ("declared", "hole", "gap", "session", "unknown")
+        for _ in 1:500
+            entries = Entry[let a = rand(rng, 0:14)
+                                ent(a, a + rand(rng, 1:5), rand(rng, kinds), rand(rng, (
+                                    "p", "q", "p;q")))
+                            end
+                            for _ in 1:rand(rng, 1:6)]
+            k = rand(rng, 0:length(entries))
+            @test WT.merge_gaps(Entry[WT.merge_gaps(entries[1:k]); entries[(k + 1):end]]) ==
+                  WT.merge_gaps(entries)
+        end
     end
 
     @testset "Admissible starts at the ends of the time type" begin

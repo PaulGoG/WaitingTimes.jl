@@ -66,10 +66,11 @@ time stamps ([`detect_gaps`](@ref)), `"declared"` from a declaration without a
 producer (`declare_gaps`, `[gaps].declared`), `"hole"` from the
 declared-hole feed of a DeepSpaceTelemetry.jl run (`holes.csv`), `"gap"` from
 its gap table (`masks/gaps.csv`), and `"session"` from a session calendar or
-an exchange closure (MarketTickStreamer.jl). Overlapping declarations of
-different kinds give a gap whose kind joins them with `+`, in the order of
-this tuple reversed; `"unknown"` marks gaps read from collections written
-before the kinds were recorded.
+an exchange closure (MarketTickStreamer.jl). `"unknown"`, outside this tuple,
+marks gaps read from collections written before the kinds were recorded. A
+kind is the set of its `+`-separated parts: declarations merged into one gap
+([`merge_gaps`](@ref)) give it the union of their kinds, joined with `+` in the
+order of this tuple reversed, `"unknown"` last (`"hole+unknown"`).
 """
 const GAP_KINDS = ("detected", "declared", "hole", "gap", "session")
 
@@ -197,11 +198,10 @@ struct QuantizedSeries{Tv <: Integer, Tt <: Integer}
     end
 end
 
-"a gap kind is one of `GAP_KINDS`, several of them joined by `+`, or `unknown`"
+"a gap kind is one of `GAP_KINDS` or `unknown`, or several of them joined by `+`"
 function check_gap_kind(kind::AbstractString)
-    kind == "unknown" && return kind
-    all(in(GAP_KINDS), split(kind, '+')) || throw(ArgumentError(
-        "gap kind $(repr(kind)) is not one of $(join(GAP_KINDS, ", ")) (or several joined by +)",
+    all(p -> p in GAP_KINDS || p == "unknown", split(kind, '+')) || throw(ArgumentError(
+        "gap kind $(repr(kind)) is not one of $(join(GAP_KINDS, ", ")), unknown (or several joined by +)",
     ))
     return kind
 end

@@ -216,40 +216,53 @@ end
 const GapEntry{Tt} = NamedTuple{
     (:start, :stop, :kind, :source), Tuple{Tt, Tt, String, String}}
 
-"precedence of the gap kinds when overlapping declarations are joined, most specific first"
+"precedence of the gap kinds when declarations are joined, most specific first; `unknown` and any other part sort after them"
 const KIND_PRECEDENCE = reverse(GAP_KINDS)
 
+"union of the `+`-separated parts of two kinds, in the order of `KIND_PRECEDENCE`, `unknown` last"
 function join_kinds(a::AbstractString, b::AbstractString)
     parts = unique!(String.(vcat(split(a, '+'), split(b, '+'))))
-    length(parts) > 1 && filter!(!=("unknown"), parts)
     rank(p) = something(findfirst(==(p), KIND_PRECEDENCE), length(KIND_PRECEDENCE) + 1)
     return join(sort!(parts; by = rank), '+')
 end
 
-function join_sources(a::AbstractString, b::AbstractString)
-    return join(unique!(filter!(!isempty, String.(vcat(split(a, ';'), split(b, ';'))))), ';')
+"sorted distinct non-empty `;`-separated parts of the sources, joined by `;`"
+function join_sources(a::AbstractString, b::AbstractString = "")
+    parts = filter!(!isempty, String.(vcat(split(a, ';'), split(b, ';'))))
+    return join(sort!(unique!(parts)), ';')
 end
 
 """
 $(TYPEDSIGNATURES)
 
-Merge gap entries into a sorted, disjoint list. Declared entries (every kind
-but `"detected"`) are authoritative: those that overlap, or touch with the same
-kind, are merged; when their kinds differ the kinds are joined
-(`"session+hole"`), whereas touching entries of different kinds stay separate
-gaps. The entries are taken in the order of their start, stop, kind and source,
-and merged until nothing changes, so that the result depends on the set of
-entries alone and does not change when it is merged again. Detected entries
-(gaps inferred from the silence of the record) that overlap or touch one
-another are merged. A detected entry is then cut around the declared entries it
-overlaps: its remaining non-empty parts stay detected entries with its source,
-and no declared entry changes its start or stop.
+Merge gap entries into a sorted, disjoint list. A kind is read as the set of
+its `+`-separated parts. Declared entries (every kind but `"detected"`) are
+authoritative: two of them merge when they overlap, or when they touch (the
+`stop` of one is the `start` of the other) and their sets of kinds intersect;
+touching entries without a common kind stay separate gaps. The merged entry
+spans both, its kind is the union of the two sets written in the order of
+[`GAP_KINDS`](@ref) reversed with `"unknown"` last (`"session+hole"`), and its
+source is the union of the two sources. Merging is repeated until no two
+declared entries can merge. Detected entries (gaps inferred from the silence of
+the record) that overlap or touch one another are merged, their sources joined.
+A detected entry is then cut around the declared entries it overlaps: its
+remaining non-empty parts stay detected entries with its source, and no
+declared entry changes its start or stop. The source of every returned entry is
+the sorted list of the distinct non-empty `;`-separated parts of its source
+joined by `;` (`"q;p;q"` gives `"p;q"`), empty when there are none. A merge only
+widens an entry and enlarges its set of kinds, so it never prevents another:
+the result is the same for every order of the entries and for every split of
+the declared entries into successive calls
+(`merge_gaps(vcat(merge_gaps(a), b)) == merge_gaps(vcat(a, b))` for declared
+entries `b`), and it does not change when merged again.
 """
 function merge_gaps(entries::AbstractVector{GapEntry{Tt}}) where {Tt}
+    entries = GapEntry{Tt}[(start = e.start, stop = e.stop, kind = e.kind,
+                               source = join_sources(e.source)) for e in entries]
     detected = sort!(filter(e -> e.kind == "detected", entries); by = e -> (
         e.start, e.stop, e.source))
     merged = filter(e -> e.kind != "detected", entries)
-    # entries joined into one kind may then touch a neighbour of that kind: each
+    # a merged entry may then touch a neighbour that shares one of its kinds: each
     # pass removes at least one entry, or is the last
     while true
         pass = merge_declared(merged)
@@ -291,17 +304,18 @@ function merge_gaps(entries::AbstractVector{GapEntry{Tt}}) where {Tt}
     return sort!(out; by = e -> (e.start, e.stop))
 end
 
-"one pass of the merge of declared entries: overlapping ones, and touching ones of one kind"
+"one pass of the merge of declared entries: overlapping ones, and touching ones whose sets of kinds intersect"
 function merge_declared(entries::AbstractVector{GapEntry{Tt}}) where {Tt}
     sorted = sort(entries; by = e -> (e.start, e.stop, e.kind, e.source))
     merged = GapEntry{Tt}[]
     for e in sorted
         if !isempty(merged) &&
            (e.start < merged[end].stop ||
-            (e.start == merged[end].stop && e.kind == merged[end].kind))
+            (e.start == merged[end].stop &&
+             !isdisjoint(split(e.kind, '+'), split(merged[end].kind, '+'))))
             g = merged[end]
             merged[end] = (start = g.start, stop = max(g.stop, e.stop),
-                kind = g.kind == e.kind ? g.kind : join_kinds(g.kind, e.kind),
+                kind = join_kinds(g.kind, e.kind),
                 source = join_sources(g.source, e.source))
         else
             push!(merged, e)
@@ -357,12 +371,16 @@ Kinds are those of [`GAP_KINDS`](@ref) other than `"detected"`, alone or joined
 by `+`. An interval may lie anywhere in the observation span of `s`; one
 containing an observation or reaching outside the span is rejected, one reaching
 outside the range of the time type with an `ArgumentError` before it is
-converted. Overlapping intervals are merged as
+converted. Intervals are merged as
 described in [`merge_gaps`](@ref): a declared interval keeps its extent, and a
 detected gap it overlaps is cut around it, the parts that hide no instant of
 the sampling lattice being dropped. The cadence is not applied again, since the
 series does not keep it: to have the silence measured outside the declarations,
 build the series with `Preprocessing.quantized_series(...; declared)`. The
+result can therefore differ from a series built in one pass with the
+declaration known. With times 0 and 10, cadence 4 and the declared interval
+`[4, 6)`, one pass detects `[6, 10)` alone, whereas detection first gives
+`[1, 10)` and the declaration then leaves `[1, 4)` and `[6, 10)`. The
 result keeps the sampling step and the observation span of `s`, and its record
 gains a `declare_gaps` step; the argument is unchanged.
 """
