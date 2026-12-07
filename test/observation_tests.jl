@@ -132,10 +132,12 @@
               Dict(3 => 1, 23 => 1, 28 => 1)
         @test admissible_starts(s, 1:8; mode = :exact) == [3, 3, 2, 2, 2, 2, 2, 0]
         @test admissible_starts(s, [3, 8, 23, 28]; mode = :elapsed) == [2, 0, 2, 1]
-        # a cadence below the silences marks them: an inference from silence
+        # a cadence below the silences marks them: an inference from silence. The
+        # silences {3, …, 6} and {31, …, 34} hold four instants; {8, 9} and {25, 26},
+        # on the two sides of the closure, hold two each and are judged one by one
         fine = observed(values, times; cadence = 4, declared = closure, span = (0, 35))
-        @test fine.gaps == [(3, 7), (8, 10), (10, 25), (25, 27), (31, 35)]
-        @test fine.gap_kinds == ["detected", "detected", "session", "detected", "detected"]
+        @test fine.gaps == [(3, 7), (10, 25), (31, 35)]
+        @test fine.gap_kinds == ["detected", "session", "detected"]
     end
 
     @testset "Losses before the first and after the last sample" begin
@@ -237,6 +239,43 @@
         @test detect_gaps([0, 120], 60; step = 60, declared = [(50, 70)]) == []
         @test detect_gaps([10, 15, 20], 5; step = 5, span = (0, 35)) == [(0, 10), (21, 35)]
         @test detect_gaps([10, 15, 20], 5; step = 5, span = (6, 25)) == []
+        # each silence beside a declared interval is judged alone: {1, 2, 3} and
+        # {6, …, 9} on the two sides of [4, 6)
+        @test detect_gaps([0, 10], 3; declared = [(4, 6)]) == [(1, 4), (6, 10)]
+        @test detect_gaps([0, 10], 4; declared = [(4, 6)]) == [(6, 10)]
+        @test detect_gaps([0, 10], 5; declared = [(4, 6)]) == []
+        # a declared interval that hides no lattice instant does not end a silence
+        @test detect_gaps([0, 50], 40; declared = [(12, 18)], step = 10) ==
+              [(1, 12), (18, 50)]
+        @test detect_gaps([0, 50], 50; declared = [(12, 18)], step = 10) == []
+        # one that hides the instant 20 does: silences {10} and {30, 40}
+        @test detect_gaps([0, 50], 20; declared = [(12, 28)], step = 10) == [(28, 50)]
+        @test detect_gaps([0, 50], 30; declared = [(12, 28)], step = 10) == []
+        # the ends of the span are anchors as well
+        @test detect_gaps([5], 2; declared = [(7, 8)], span = (0, 10)) == [(0, 5), (8, 10)]
+        @test detect_gaps([5], 5; declared = [(7, 8)], span = (0, 10)) == [(0, 5)]
+        # a silence of nine instants has its ends ten units apart
+        @test detect_gaps([0], 9; span = (0, 10)) == [(1, 10)]
+        @test detect_gaps([0], 10; span = (0, 10)) == []
+        # a session without an arrival is one silence; detected, it leaves the
+        # observable set, which moves the last observable instant
+        closure = [entry(10, 15, "session")]
+        empty_session = observed([0], [3]; cadence = 10, declared = closure, span = (0, 25))
+        @test empty_session.gaps == [(10, 15), (15, 25)]
+        @test empty_session.gap_kinds == ["session", "detected"]
+        open_session = observed(
+            [0], [3]; detect = :none, declared = closure, span = (0, 25))
+        @test [(r.start, r.stop) for r in WT.segment_table(empty_session)] == [(0, 10)]
+        @test [(r.start, r.stop) for r in WT.segment_table(open_session)] ==
+              [(0, 10), (15, 25)]
+        # the series method measures the silences outside the declared gaps of the series
+        late = observed([0, 0], [0, 10]; cadence = 4, declared = [entry(4, 6, "hole")])
+        @test late.gaps == [(4, 6), (6, 10)] && late.gap_kinds == ["hole", "detected"]
+        @test detect_gaps(late, 4) == [(6, 10)] && detect_gaps(late, 3) == [(1, 4), (6, 10)]
+        # declared afterwards, the detected gap is cut around the declaration and stays
+        after = declare_gaps(observed([0, 0], [0, 10]; cadence = 4), [entry(4, 6, "hole")])
+        @test after.gaps == [(1, 4), (4, 6), (6, 10)]
+        @test after.gap_kinds == ["detected", "hole", "detected"]
         # a detected entry is cut around the declared ones, which keep their extent
         gap(a, b, kind) = (start = a, stop = b, kind = kind, source = kind)
         merged = WT.merge_gaps([gap(0, 10, "detected"), gap(3, 5, "session"),
@@ -265,13 +304,19 @@
             covered(x) = any(g.start <= x < g.stop for g in declared)
             unobservable = Set(x for x in lattice if covered(x))
             if cadence !== nothing
-                anchors = [a - 1; times; b]
-                for i in 1:(length(anchors) - 1)
-                    free = [x
-                            for x in lattice
-                            if anchors[i] < x < anchors[i + 1] && !covered(x)]
-                    Δb * (length(free) + 1) > cadence && union!(unobservable, free)
+                # a silence: a maximal run of consecutive lattice instants that hold no
+                # observation and lie in no declared interval; unobserved when the
+                # spacing of its ends, Δ_b(u + 1), exceeds the cadence
+                observed_at = Set(times)
+                silence = Int[]
+                function close!()
+                    Δb * (length(silence) + 1) > cadence && union!(unobservable, silence)
+                    empty!(silence)
                 end
+                for x in lattice
+                    (covered(x) || x in observed_at) ? close!() : push!(silence, x)
+                end
+                close!()
             end
             O = [x for x in lattice if !(x in unobservable)]
             inO = Set(O)
@@ -338,7 +383,9 @@
             end
             Δb = declared_step ? Δ : 1
             return (; Δ, Δb, declared_step, times, values = rand(rng, 0:3, length(times)),
-                span, a, b, declared, cadence = rand(rng, (nothing, Δ, 2Δ, 3Δ, Δb)),
+                span, a, b, declared,
+                # any cadence from the step of the bounds to four sampling periods, or none
+                cadence = rand(rng) < 0.2 ? nothing : rand(rng, Δb:(4Δ)),
                 d = rand(rng, 0:3), H = rand(rng, 1:(b - a)))
         end
         function agrees(c)
@@ -683,11 +730,21 @@
         # a cadence above every silence of the observed time detects nothing, whatever
         # the length of the closures: the declared calendar is the gap list
         @test series(; cadence = 100).gaps == calendar.gaps
+        # a cadence of the length of a session leaves every silence beside an arrival
+        # (at most nine instants) observed and detects the sessions without an
+        # arrival, each one silence of ten instants; these bound no stretch that
+        # holds an index, so the censored sample is that of the calendar
+        whole = series(; cadence = 10)
+        empty_sessions = [(15j, 15j + 10)
+                          for j in 0:(sessions - 1) if !any(in(t), 15j .+ (0:9))]
+        @test [g for (g, k) in zip(whole.gaps, whole.gap_kinds) if k == "detected"] ==
+              empty_sessions
+        @test !isempty(empty_sessions) && survival(whole, 9) == survival(calendar, 9)
         # the limit of detection on an event-driven record: a cadence of four marks the
-        # silences inside the sessions, whose starts follow the arrivals, and the
-        # estimate falls short of the law by far more than its error
+        # silences inside the sessions and beside their bounds, whose starts follow the
+        # arrivals, and the estimate falls short of the law by far more than its error
         marked = series(; cadence = 4)
-        @test count(==("detected"), marked.gap_kinds) > sessions
+        @test count(==("detected"), marked.gap_kinds) > length(empty_sessions)
         S5, se5 = survival(marked, 5)[5]
         @test law(5) - S5 > 5se5
         # elapsed mode: the record ends at the close of the last session

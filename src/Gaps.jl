@@ -84,12 +84,15 @@ function declared_union(::Type{Tt}, declared) where {Tt}
 end
 
 """
-Detection in the region `[lo, hi)` between two anchors: the maximal parts of
+Detection in the region `[lo, hi)` between two anchors. The maximal parts of
 the region outside the sorted, disjoint `cover` that hold an instant of the
-lattice `t1 + Δℤ` are appended to `gaps` when they hold at least `needed`
-lattice instants in all. `cover` is searched from index `j`; returns the index
-from which the next region searches it. Counts are taken in the widened time
-type, so that a region wider than `typemax(Tt)` is counted exactly.
+lattice `t1 + Δℤ` are grouped into silences: a part of the cover that hides a
+lattice instant of the region ends the current silence, one that hides none
+does not. The parts of a silence are appended to `gaps`, in increasing order,
+when the silence holds at least `needed` lattice instants. `cover` is searched
+from index `j`; returns the index from which the next region searches it.
+Counts are taken in the widened time type, so that a region wider than
+`typemax(Tt)` is counted exactly.
 """
 function detect_in_region!(gaps::Vector{Tuple{Tt, Tt}}, pieces::Vector{Tuple{Tt, Tt}},
         lo::Tt, hi::Tt, cover::Vector{Tuple{Tt, Tt}}, j::Int, t1::Tt, Δ::Tt,
@@ -100,7 +103,7 @@ function detect_in_region!(gaps::Vector{Tuple{Tt, Tt}}, pieces::Vector{Tuple{Tt,
     lo < hi || return j
     W = widen(Tt)
     empty!(pieces)
-    n_lattice = zero(W)
+    n_lattice = zero(W)   # lattice instants of the current silence
     cursor = lo
     k = j
     while cursor < hi
@@ -112,6 +115,13 @@ function detect_in_region!(gaps::Vector{Tuple{Tt, Tt}}, pieces::Vector{Tuple{Tt,
                     push!(pieces, (cursor, cs))
                     n_lattice += c
                 end
+            end
+            # instants hidden inside the region; cover[k] ends after lo and starts before hi
+            hidden = lattice_count(W(max(cs, lo)), W(min(ce, hi)) - one(W), W(t1), W(Δ))
+            if hidden > 0
+                n_lattice >= needed && append!(gaps, pieces)
+                empty!(pieces)
+                n_lattice = zero(W)
             end
             ce > cursor && (cursor = ce)
             k += 1
@@ -142,12 +152,16 @@ sampling `step` ``Δ`` (every time unit without one, ``Δ = 1``), and an
 observation `span` `(a, b)`, the half-open interval `[a, b)`, adds the regions
 before the first and after the last observation (there are none without it).
 The anchors ``x_0 = a - 1``, ``x_i = t_i`` and ``x_{N+1} = b`` divide the span
-into the regions ``[x_i + 1, x_{i+1})``. Let ``U_i`` be the lattice instants of
-a region covered by no declared interval: when the effective spacing
-``Δ(|U_i| + 1)`` exceeds `cadence`, every maximal part of the region outside
-the declared intervals that holds an instant of ``U_i`` is a gap; otherwise the
-region holds none. The declared intervals themselves are never returned and
-keep their extent. `declared` holds `(start, stop)` pairs or named tuples with
+into the regions ``[x_i + 1, x_{i+1})``. A silence is a maximal run of
+consecutive lattice instants of the span that hold no observation and lie in no
+declared interval; it ends at an observation, at a lattice instant hidden by a
+declared interval, or at an end of the span, so that a declared interval hiding
+no lattice instant does not end it. A silence of ``u`` instants is unobserved
+when the spacing ``Δ(u + 1)`` of its two ends exceeds `cadence`, that is
+``u \\ge \\lfloor \\mathrm{cadence}/Δ \\rfloor``; every maximal part of its
+region outside the declared intervals that holds one of its instants is then a
+gap. The declared intervals themselves are never returned and keep their
+extent. `declared` holds `(start, stop)` pairs or named tuples with
 `start` and `stop`, which may overlap. `cadence` and `step` are in the unit of
 `times`, `cadence` at least 1 and at least the step. The gaps are returned
 sorted, as `(start, stop)` pairs in that unit, each the half-open interval
@@ -205,7 +219,8 @@ end
 $(TYPEDSIGNATURES)
 
 Gaps of the series `s` under `cadence`, measured on its sampling lattice and
-observation span outside its gaps of every kind but `"detected"`.
+observation span outside its gaps of every kind but `"detected"`, which act as
+the declared intervals of the silences defined in the method on a time vector.
 """
 function detect_gaps(s::QuantizedSeries, cadence::Integer)
     declared = [g for (g, k) in zip(s.gaps, s.gap_kinds) if k != "detected"]
@@ -636,9 +651,9 @@ maximal run. An exact wait, `τ[n] ≤ C_n`, has ``T`` = `lower` = `upper` =
 ``T > \\mathrm{lower}`` with `lower = C_n`; its `upper` is the sentinel
 `typemax`, not a bound, as the index may have no passage at all. On a declared
 step ``T \\ge \\mathrm{lower} + Δ`` in both cases. The bounds hold provided the
-record is complete outside its gaps, which is what the gap list asserts: a
-detected gap states that a silence longer than the cadence is unobserved, and
-with `detect = :none` the record is complete outside the declarations. They
+record is complete outside its gaps, which is what the gap list asserts: under
+detection the record is taken to hold every sample of a silence whose ends are
+at most the cadence apart, and with `detect = :none` the record is complete outside the declarations. They
 bound the true wait including the passages a gap may hide (the `:exact`
 convention); in `:elapsed` mode an index without an observed passage is
 censored at the last observable instant of the record (see
