@@ -434,6 +434,8 @@ if wanted("timings")
             "Streaming", StreamingSearch(), :seagreen)]
     timings = Dict{String, Vector{Float64}}(name => Float64[] for (name, _, _) in kernels)
     labels = CairoMakie.Makie.RichText[]
+    # the load averages of the machine before and after the measurement go into the record
+    load_before = collect(Sys.loadavg())
     for Nsize in sizes
         s = QuantizedSeries(random_walk(rng, Nsize), 2)
         for δ in deltas
@@ -449,6 +451,7 @@ if wanted("timings")
             end
         end
     end
+    load_after = collect(Sys.loadavg())
     fig = with_theme(THEME) do
         fig = Figure(; size = (1200, 600))
         ax = Axis(fig[1, 1]; yscale = log10, xlabel = "Series length and threshold",
@@ -466,7 +469,8 @@ if wanted("timings")
     save(joinpath(ASSETS, "timings.png"), fig; px_per_unit = 2)
     provenance["assets"]["timings.png"] = merge(STAMP,
         Dict{String, Any}("sizes" => sizes, "deltas" => deltas,
-            "threads" => Threads.nthreads(), "seconds" => timings))
+            "threads" => Threads.nthreads(), "seconds" => timings,
+            "load_average_before" => load_before, "load_average_after" => load_after))
     println("timings.png")
 end
 

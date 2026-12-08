@@ -17,9 +17,9 @@ collection = "collection-geisenheim-wind_speed-53701b50"
 delta_first = "0.0"
 delta_last = "50.0"
 frames = 101
-generated = "2026-11-27T15:33:43.354"
-git = "v0.6.2-1-g787c5d7"
-package_version = "0.7.0"
+generated = "2026-12-08T17:47:16.270"
+git = "v0.10.0-4-ga994f44"
+package_version = "0.10.1"
 series = "geisenheim-wind_speed"
 
 [assets."timings.png"]
