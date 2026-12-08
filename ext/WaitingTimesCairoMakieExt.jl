@@ -3,14 +3,15 @@
 module WaitingTimesCairoMakieExt
 
 using CairoMakie: CairoMakie, Axis, Figure, Legend, LineElement, PolyElement, Theme, hist!,
-                  linkxaxes!, lines!, save, scatter!, stairs!, text!, vspan!, with_theme
+                  linkxaxes!, lines!, rich, save, scatter!, stairs!, superscript, text!,
+                  vspan!, with_theme
 using CairoMakie.Makie: RGBAf, to_color
 using CairoMakie.Makie.MathTeXEngine: texfont
 using WaitingTimes: WaitingTimes, QuantizedSeries, WaitingTimeDistribution, duration,
                     format_threshold, nsamples, probabilities, support, survival
 using WaitingTimes.Provenance: write_toml
 
-"unicode superscript digits for decade labels"
+"Unicode superscript characters of the labels of the deprecated `decade_ticks`"
 const SUPERSCRIPTS = Dict('-' => '⁻', '0' => '⁰', '1' => '¹', '2' => '²', '3' => '³',
     '4' => '⁴', '5' => '⁵', '6' => '⁶', '7' => '⁷', '8' => '⁸', '9' => '⁹')
 
@@ -37,9 +38,14 @@ function WaitingTimes.figure_theme()
     )
 end
 
-function decade_label(p::Integer)
-    p == 0 ? "1" : p == 1 ? "10" :
-                   "10" * map(c -> SUPERSCRIPTS[c], string(p))
+"""
+label of the tick at `10^p`: `1`, `10`, then `10` with the exponent as a superscript in
+the font of the label
+"""
+function power_of_ten_label(p::Integer)
+    p == 0 && return rich("1")
+    p == 1 && return rich("10")
+    return rich("10", superscript(replace(string(p), '-' => '−')))
 end
 
 function WaitingTimes.stroke_color(color; factor::Real = 0.6)
@@ -51,13 +57,20 @@ function WaitingTimes.stroke_color(color; factor::Real = 0.6)
     throw(ArgumentError("stroke_color needs a colour, got $(repr(color))"))
 end
 
-function WaitingTimes.decade_ticks(lo::Integer, hi::Integer)
-    lo <= hi || throw(ArgumentError("decade range is empty: $lo > $hi"))
-    return (10.0 .^ (lo:hi), [decade_label(p) for p in lo:hi])
+function WaitingTimes.power_of_ten_ticks(lo::Integer, hi::Integer)
+    lo <= hi || throw(ArgumentError("empty range of exponents: $lo > $hi"))
+    return (10.0 .^ (lo:hi), [power_of_ten_label(p) for p in lo:hi])
 end
 
-"decades enclosing the positive values `x`"
-function enclosing_decades(x)
+function WaitingTimes.decade_ticks(lo::Integer, hi::Integer)
+    Base.depwarn("`decade_ticks` is deprecated, use `power_of_ten_ticks`", :decade_ticks)
+    lo <= hi || throw(ArgumentError("empty range of exponents: $lo > $hi"))
+    label(p) = p == 0 ? "1" : p == 1 ? "10" : "10" * map(c -> SUPERSCRIPTS[c], string(p))
+    return (10.0 .^ (lo:hi), [label(p) for p in lo:hi])
+end
+
+"exponents of the powers of ten that enclose the positive values `x`"
+function enclosing_powers_of_ten(x)
     lo = floor(Int, log10(minimum(x)))
     hi = ceil(Int, log10(maximum(x)))
     return lo, max(hi, lo + 1)
@@ -134,22 +147,24 @@ function WaitingTimes.plot_distribution(d::WaitingTimeDistribution; size = (1200
     keep = F .> 0
     unit = String(d.time_unit)
     xlabel = "Waiting time k [" * unit * "]"
-    xlo, xhi = enclosing_decades(k)
-    plo, phi = enclosing_decades(p)
-    Flo, Fhi = any(keep) ? enclosing_decades(F[keep]) : (-1, 0)
+    xlo, xhi = enclosing_powers_of_ten(k)
+    plo, phi = enclosing_powers_of_ten(p)
+    Flo, Fhi = any(keep) ? enclosing_powers_of_ten(F[keep]) : (-1, 0)
     annotation = "δ = " * format_threshold(d.delta) * "\n" * string(nsamples(d)) *
                  " waiting times\n" * string(d.n_right_censored) * " right-censored"
     fig = with_theme(WaitingTimes.figure_theme()) do
         fig = Figure(; size = size)
         ax1 = Axis(fig[1, 1]; xlabel = xlabel, ylabel = "P(τ = k)",
-            xscale = log10, yscale = log10, xticks = WaitingTimes.decade_ticks(xlo, xhi),
-            yticks = WaitingTimes.decade_ticks(plo, min(phi, 0)))
+            xscale = log10, yscale = log10,
+            xticks = WaitingTimes.power_of_ten_ticks(xlo, xhi),
+            yticks = WaitingTimes.power_of_ten_ticks(plo, min(phi, 0)))
         scatter!(ax1, k, p; color = :black, strokecolor = :black)
         text!(ax1, 0.97, 0.97; text = annotation, space = :relative,
             align = (:right, :top), fontsize = 21)
         ax2 = Axis(fig[1, 2]; xlabel = xlabel, ylabel = "P(τ > k)",
-            xscale = log10, yscale = log10, xticks = WaitingTimes.decade_ticks(xlo, xhi),
-            yticks = WaitingTimes.decade_ticks(Flo, min(Fhi, 0)))
+            xscale = log10, yscale = log10,
+            xticks = WaitingTimes.power_of_ten_ticks(xlo, xhi),
+            yticks = WaitingTimes.power_of_ten_ticks(Flo, min(Fhi, 0)))
         any(keep) && stairs!(ax2, k[keep], F[keep]; color = :black, step = :post)
         linkxaxes!(ax1, ax2)
         fig

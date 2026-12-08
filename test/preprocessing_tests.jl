@@ -249,7 +249,7 @@ end
     @test maximum(abs, residual[123:end] .- exact[123:end]) <= 2 * eps(0.1)
     residual, exact = residuals(vcat(fill(1e12 + 1 / 3, 5_000), fill(1e-3, 500)), 61)
     @test maximum(abs, residual[5_062:end] .- exact[5_062:end]) <= 2 * eps(1e-3)
-    # short series, windows up to beyond the series, values over seven decades
+    # short series, windows up to beyond the series, values over seven orders of magnitude
     x = [sin(1.3k) * 10.0^(k % 7 - 3) for k in 1:157]
     for window in (1, 3, 61, 157, 159), n in (1, 60, 61, 62, 157)
 

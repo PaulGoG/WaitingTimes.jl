@@ -198,11 +198,27 @@ end
         strict = load_settings(write_config(D("quantization" =>
             D("digits" => "auto", "auto_max_digits" => 4, "auto_tolerance" => 1e-5))))
         @test_throws ArgumentError prepare(strict)
+        log_grid = D("mode" => "log", "min" => 0.001, "max" => 1.0)
         log_settings = load_settings(write_config(D("thresholds" =>
-            D("mode" => "log", "min" => 0.001, "max" => 1.0, "points_per_decade" => 3))))
+            merge(log_grid, D("points_per_power_of_ten" => 3)))))
         ts = threshold_list(log_settings, s)
         @test issorted([t.d for t in ts]) && allunique(ts) && first(ts).d == 10 &&
               last(ts).d == 10_000
+        # three points per power of ten over three powers of ten, on the grid of 4 decimals:
+        # 10^(-3 + k/3) for k = 0 … 9, rounded half to even
+        @test [t.d for t in ts] == [10, 22, 46, 100, 215, 464, 1_000, 2_154, 4_642, 10_000]
+        # the earlier name of the key is read with a warning and gives the same grid; the
+        # two names together are refused, and the key is reported as ignored outside its mode
+        earlier = @test_logs (:warn, r"points_per_decade is deprecated") match_mode=:any load_settings(
+            write_config(D("thresholds" => merge(log_grid, D("points_per_decade" => 3)))))
+        @test earlier.points_per_power_of_ten == log_settings.points_per_power_of_ten == 3
+        @test threshold_list(earlier, s) == ts
+        @test_throws ArgumentError load_settings(write_config(D("thresholds" =>
+            merge(log_grid, D("points_per_decade" => 3, "points_per_power_of_ten" => 3)))))
+        @test_throws ArgumentError load_settings(write_config(D("thresholds" =>
+            merge(log_grid, D("points_per_power_of_ten" => 0)))))
+        @test_logs (:warn, r"points_per_power_of_ten is ignored under mode") match_mode=:any load_settings(
+            write_config(D("thresholds" => D("points_per_power_of_ten" => 3))))
         explicit = load_settings(write_config(D("thresholds" =>
             D("mode" => "explicit", "values" => [0.5, 0.0005, 0.5]))))
         @test [format_threshold(t) for t in threshold_list(explicit, s)] ==
@@ -721,9 +737,23 @@ end
     δ = threshold(1.0, s)
     d = empirical_distribution(waiting_times(s, δ), δ, s)
     @test WaitingTimes.figure_theme() isa CairoMakie.Theme
-    @test WaitingTimes.decade_ticks(-1, 2) ==
-          ([0.1, 1.0, 10.0, 100.0], ["10⁻¹", "1", "10", "10²"])
-    @test_throws ArgumentError WaitingTimes.decade_ticks(2, 1)
+    # ticks at powers of ten: the exponent is a superscript of the label's own font, and
+    # every character of every label has a glyph in the text font of the theme
+    rich, superscript = CairoMakie.rich, CairoMakie.superscript
+    @test WaitingTimes.power_of_ten_ticks(-1, 2) == ([0.1, 1.0, 10.0, 100.0],
+        [rich("10", superscript("−1")), rich("1"),
+            rich("10"), rich("10", superscript("2"))])
+    @test WaitingTimes.power_of_ten_ticks(-12, -12)[2] == [rich("10", superscript("−12"))]
+    @test_throws ArgumentError WaitingTimes.power_of_ten_ticks(2, 1)
+    text_font = CairoMakie.Makie.to_font(
+        CairoMakie.Makie.to_value(WaitingTimes.figure_theme().fonts.regular))
+    has_glyph(c) = CairoMakie.Makie.FreeTypeAbstraction.glyph_index(text_font, c) != 0
+    @test all(has_glyph, join(String.(WaitingTimes.power_of_ten_ticks(-9, 9)[2])))
+    # the deprecated name keeps its labels in Unicode superscript characters, which that
+    # font holds only in part
+    old_ticks, old_labels = @test_deprecated WaitingTimes.decade_ticks(-9, 9)
+    @test old_ticks == 10.0 .^ (-9:9) && old_labels[9:12] == ["10⁻¹", "1", "10", "10²"]
+    @test !all(has_glyph, join(old_labels))
     # outline colour: same hue and opacity, value scaled by the factor (HSV from Colors)
     Colors = CairoMakie.Makie.Colors
     # the last two have no zero channel, so their saturation is below 1 and tested

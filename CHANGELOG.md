@@ -3,6 +3,32 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+
+- `power_of_ten_ticks(lo, hi)` (CairoMakie extension): tick positions
+  `10^lo, …, 10^hi` of a logarithmic axis whose labels carry the exponent as a
+  superscript in the font of the tick label. `plot_distribution` uses it.
+- `[thresholds].points_per_power_of_ten`, the density of the logarithmic
+  threshold grid, and the field `Settings.points_per_power_of_ten`.
+
+### Deprecated
+
+- `decade_ticks`: use `power_of_ten_ticks`. The function still returns its
+  labels in Unicode superscript characters.
+- `[thresholds].points_per_decade`: write `points_per_power_of_ten`. The earlier
+  name is read with a warning, and a configuration that gives both is refused.
+  The field `Settings.points_per_decade` is gone.
+
+### Fixed
+
+- Tick labels at powers of ten were drawn in two fonts. `decade_ticks` wrote
+  the exponent in Unicode superscript characters, of which the text font of
+  `figure_theme` holds ¹, ² and ³ alone: the exponents 0, 4 to 9 and the minus
+  sign came from a fallback font. The labels of `power_of_ten_ticks` use the
+  digits of the text font.
+
 ## [0.10.0] - 2026-12-08
 
 The last observation is a candidate when observable time follows it, detection

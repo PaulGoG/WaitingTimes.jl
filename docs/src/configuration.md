@@ -52,7 +52,7 @@ mode = "linear"                   # "linear" | "log" | "explicit"
 min = 0.0                         # >= 0, on the grid
 max = 50.0                        # > min, on the grid
 step = 0.1                        # > 0, on the grid (linear)
-points_per_decade = 10            # >= 1 (log)
+points_per_power_of_ten = 10      # >= 1 (log)
 values = []                       # explicit list, on the grid
 
 [algorithm]
@@ -308,8 +308,9 @@ code, in whole magnitude levels. The shipped `trieste_sea_level.toml` and
 the first two years of the Trieste record with the output of the 2024 code.
 
 Thresholds are generated on the grid: a linear grid from `min` to `max` by
-`step`; a logarithmic grid with `points_per_decade` between `min > 0` and
+`step`; a logarithmic grid with `points_per_power_of_ten` between `min > 0` and
 `max`, snapped to the grid and de-duplicated; or the explicit `values`.
+The earlier name of the key, `points_per_decade`, is still read, with a warning.
 [`threshold_list`](@ref) returns them sorted and distinct.
 
 ## Dataset descriptors

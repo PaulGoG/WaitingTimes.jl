@@ -53,14 +53,15 @@ dn = WaitingTimes.discrete_distribution(d)
 # ## Figure
 #
 # Survival functions at three thresholds of the collection, in the package
-# theme (`WaitingTimes.figure_theme`) with decade ticks
-# (`WaitingTimes.decade_ticks`) and marker outlines a darker shade of each
+# theme (`WaitingTimes.figure_theme`) with ticks at the powers of ten
+# (`WaitingTimes.power_of_ten_ticks`) and marker outlines a darker shade of each
 # series colour (`WaitingTimes.stroke_color`).
 
 fig = with_theme(WaitingTimes.figure_theme()) do
     fig = Figure(; size = (900, 600))
     ax = Axis(fig[1, 1]; xscale = log10, yscale = log10,
-        xticks = WaitingTimes.decade_ticks(0, 4), yticks = WaitingTimes.decade_ticks(-4, 0),
+        xticks = WaitingTimes.power_of_ten_ticks(0, 4),
+        yticks = WaitingTimes.power_of_ten_ticks(-4, 0),
         xlabel = "Waiting time k [samples]", ylabel = "P(τ > k)")
     for (key, color, marker) in (("0.0005", "#0072B2", :circle),
         ("0.0020", "#E69F00", :rect), ("0.0050", "#009E73", :utriangle))

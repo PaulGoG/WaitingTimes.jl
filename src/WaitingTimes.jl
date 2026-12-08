@@ -118,11 +118,23 @@ given. Provided by the CairoMakie extension.
 function stroke_color end
 
 """
+    power_of_ten_ticks(lo::Integer, hi::Integer)
+
+Tick positions `10^lo, …, 10^hi` of a logarithmic axis with the labels `1`,
+`10`, `10²`, … (`10^0` as `1`, `10^1` as `10`), the exponent set as a
+superscript in the font of the tick label; pass the result as `xticks` or
+`yticks`. Throws an `ArgumentError` when `lo > hi`. Provided by the CairoMakie
+extension.
+"""
+function power_of_ten_ticks end
+
+"""
     decade_ticks(lo::Integer, hi::Integer)
 
-Tick positions `10^lo, …, 10^hi` with the labels `1`, `10`, `10²`, … for a
-logarithmic axis (`10^0` as `1`, `10^1` as `10`); pass the result as `xticks`
-or `yticks`. Provided by the CairoMakie extension.
+Deprecated: use [`power_of_ten_ticks`](@ref). The same tick positions, with the
+exponent of each label written in Unicode superscript characters; the text font
+of [`figure_theme`](@ref) holds only three of them, so the others are drawn in
+a fallback font. Provided by the CairoMakie extension.
 """
 function decade_ticks end
 
@@ -164,7 +176,7 @@ public support, counts, probabilities, cumulative, survival, nsamples, mean_wait
 public GAP_KINDS, with_step, sampling_step, record_length, observed_mask, segment_lengths,
        segment_table, describe, SeriesDescription, censoring_histogram, source_summary
 public discrete_distribution, plot_series, plot_distribution, plot_values, save_figure,
-       figure_theme, stroke_color, decade_ticks
+       figure_theme, stroke_color, power_of_ten_ticks, decade_ticks
 public Synthetic, Backends, Provenance, Config, Preprocessing, Storage, Orchestrator
 
 include("precompile.jl")

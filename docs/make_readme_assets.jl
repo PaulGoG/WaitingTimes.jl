@@ -81,7 +81,8 @@ if wanted("sweep")
     fig = with_theme(THEME) do
         fig = Figure(; size = (900, 600))
         ax = Axis(fig[1, 1]; xscale = log10, yscale = log10,
-            xticks = WaitingTimes.decade_ticks(0, 6), yticks = WaitingTimes.decade_ticks(-6, 0),
+            xticks = WaitingTimes.power_of_ten_ticks(0, 6),
+            yticks = WaitingTimes.power_of_ten_ticks(-6, 0),
             xlabel = "Waiting time k [h]", ylabel = "P(τ > k)",
             limits = ((0.8, 2e6), (5e-7, 1.5)))
         d0 = distribution(c, frames[1])
@@ -454,7 +455,7 @@ if wanted("timings")
         fig = Figure(; size = (1200, 600))
         ax = Axis(fig[1, 1]; yscale = log10, xlabel = "Series length and threshold",
             ylabel = "Wall time per threshold [s]", xticks = (1:length(labels), labels),
-            xticklabelsize = 18, yticks = WaitingTimes.decade_ticks(-4, 1))
+            xticklabelsize = 18, yticks = WaitingTimes.power_of_ten_ticks(-4, 1))
         x = 1:length(labels)
         for (name, _, color) in kernels
             scatterlines!(

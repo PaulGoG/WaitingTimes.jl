@@ -85,8 +85,8 @@ Base.@kwdef struct Settings
     threshold_max::Float64
     "linear step"
     threshold_step::Float64
-    "points per decade for the logarithmic grid"
-    points_per_decade::Int
+    "points per power of ten of the logarithmic grid"
+    points_per_power_of_ten::Int
     "explicit threshold values"
     threshold_values::Vector{Float64}
     # algorithm
@@ -138,7 +138,8 @@ const KNOWN_KEYS = Dict(
     "preprocessing" => ["steps"],
     "gaps" => ["declared", "detect", "cadence", "mode"],
     "quantization" => ["digits", "auto_max_digits", "auto_tolerance", "auto_step_ratio"],
-    "thresholds" => ["mode", "min", "max", "step", "points_per_decade", "values"],
+    "thresholds" => ["mode", "min", "max", "step", "points_per_power_of_ten",
+        "points_per_decade", "values"],
     "algorithm" =>
         ["search", "backend", "chunk_size", "reference_checks", "reference_kernel"],
     "limits" => ["max_ram_gb", "max_vram_gb", "max_reference_work"],
@@ -638,8 +639,15 @@ function parse_thresholds(raw, digits, auto_max_digits)
     threshold_min = as_float(get(thr, "min", 0.0), "thresholds", "min"; min = 0.0)
     threshold_max = as_float(get(thr, "max", 0.0), "thresholds", "max"; min = 0.0)
     threshold_step = as_float(get(thr, "step", 0.0), "thresholds", "step"; min = 0.0)
-    points_per_decade = as_int(
-        get(thr, "points_per_decade", 10), "thresholds", "points_per_decade"; min = 1)
+    haskey(thr, "points_per_decade") && haskey(thr, "points_per_power_of_ten") &&
+        throw(ArgumentError("[thresholds] points_per_decade is the deprecated name of " *
+                            "points_per_power_of_ten: give one of them"))
+    haskey(thr, "points_per_decade") &&
+        @warn "[thresholds] points_per_decade is deprecated: write points_per_power_of_ten"
+    density_key = haskey(thr, "points_per_decade") ? "points_per_decade" :
+                  "points_per_power_of_ten"
+    points_per_power_of_ten = as_int(
+        get(thr, density_key, 10), "thresholds", density_key; min = 1)
     values_raw = get(thr, "values", Any[])
     values_raw isa AbstractVector ||
         throw(ArgumentError("[thresholds] values must be an array of numbers"))
@@ -670,7 +678,7 @@ function parse_thresholds(raw, digits, auto_max_digits)
         end
     end
     return (; threshold_mode, threshold_min, threshold_max, threshold_step,
-        points_per_decade, threshold_values)
+        points_per_power_of_ten, threshold_values)
 end
 
 "`[algorithm]` section of a configuration, validated"
@@ -749,8 +757,8 @@ function warn_ignored_keys(alg::AbstractDict, gaps::AbstractDict, thr::AbstractD
         @warn "[algorithm] backend is ignored under search = \"$search\" and reference_kernel = \"$reference_kernel\""
     haskey(gaps, "cadence") && gap_detect === :none &&
         @warn "[gaps] cadence is ignored under detect = \"none\""
-    for (key, used_in) in ("step" => :linear, "points_per_decade" => :log, "values" =>
-        :explicit)
+    for (key, used_in) in ("step" => :linear, "points_per_power_of_ten" => :log,
+        "points_per_decade" => :log, "values" => :explicit)
         haskey(thr, key) && threshold_mode !== used_in &&
             @warn "[thresholds] $key is ignored under mode = \"$threshold_mode\""
     end
@@ -817,9 +825,9 @@ function threshold_list(settings::Settings, s::QuantizedSeries)
         d_max = grid_integer(settings.threshold_max, digits)
         lo = log10(settings.threshold_min)
         hi = log10(settings.threshold_max)
-        n = ceil(Int, (hi - lo) * settings.points_per_decade)
+        n = ceil(Int, (hi - lo) * settings.points_per_power_of_ten)
         for k in 0:n
-            v = 10.0^(lo + k / settings.points_per_decade)
+            v = 10.0^(lo + k / settings.points_per_power_of_ten)
             v > settings.threshold_max && break
             push!(ds, max(1, round(Int64, v * scale)))   # v <= max, which fits
         end

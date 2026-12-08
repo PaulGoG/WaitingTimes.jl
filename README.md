@@ -254,7 +254,7 @@ WaitingTimes.jl/
 │   └── precompile.jl             # PrecompileTools workload
 ├── ext/
 │   ├── WaitingTimesDistributionsExt.jl   # DiscreteNonParametric view of a distribution
-│   ├── WaitingTimesCairoMakieExt.jl      # figure theme, decade ticks, series and distribution figures
+│   ├── WaitingTimesCairoMakieExt.jl      # figure theme, ticks at powers of ten, series and distribution figures
 │   ├── WaitingTimesKernelAbstractionsExt.jl   # the device kernel on the CPU and GPU backends
 │   ├── WaitingTimesUnicodePlotsExt.jl    # in-terminal overview of a series
 │   └── WaitingTimes{CUDA,oneAPI,AMDGPU,Metal}Ext.jl   # GPU backend probes
