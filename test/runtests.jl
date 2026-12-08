@@ -279,7 +279,7 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             τ = waiting_times(s, δ)
             @test τ == waiting_times(plain, δ)
             class, lower, upper = classify(τ, s)
-            acc = class_totals(class)
+            acc = class_totals(class, s)
             @test acc.n_candidates == length(s) - 1
             @test acc.n_exact + acc.n_gap_crossing + acc.n_right_censored ==
                   acc.n_candidates
@@ -354,7 +354,7 @@ rounded_walk(rng, N; digits = 2) = round.(cumsum(randn(rng, N)); digits = digits
             WT.CLASS_RIGHT_CENSORED, WT.CLASS_RIGHT_CENSORED]
         @test lower == [1, 1, 0, 1, 0]           # index 2: last observation before the gap is t = 3
         @test upper == [1, 5, 4, typemax(Int64), 0]
-        @test class_totals(class) ==
+        @test class_totals(class, s) ==
               (n_candidates = 4, n_exact = 1, n_gap_crossing = 2, n_right_censored = 1)
         d_elapsed = empirical_distribution(τ, threshold(3, s), s)
         d_exact = empirical_distribution(τ, threshold(3, s), s; mode = :exact)

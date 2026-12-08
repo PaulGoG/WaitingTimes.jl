@@ -546,10 +546,12 @@ function stretches(s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
 end
 
 """
-Horizon of every index of `s`: ``C_n = e(n) - t_n`` for ``n < N``, with
+Horizon of every index of `s`, index ``N`` included: ``C_n = e(n) - t_n``, with
 ``e(n)`` the last instant of the stretch of observed time that holds ``t_n``
-(see `stretches`), and ``C_N = 0``. A wait from ``t_n`` of at most ``C_n`` is
-observable; ``C_n`` is a multiple of the declared step.
+(see `stretches`). A wait from ``t_n`` of at most ``C_n`` is observable;
+``C_n`` is a multiple of the declared step. ``C_N`` is zero when ``t_N`` ends
+its stretch, in particular whenever index ``N`` is not a candidate
+([`candidate_indices`](@ref)).
 """
 function stretch_horizons(s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
     N = length(s)
@@ -560,8 +562,28 @@ function stretch_horizons(s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
             C[n] = r.last - times[n]
         end
     end
-    C[N] = zero(Tt)
     return C
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Candidate indices of `s`, the indices whose waiting time the distribution
+accounts for: an index is a candidate when an observable instant follows it,
+the observable set being the instants of the sampling lattice (that of the
+declared step, else every time unit) in the observation span that lie in no
+gap. Every index but the last is one, since the next observation follows it.
+Index `N` is one when an observable instant follows the last observation
+``t_N``, that is when the last stretch of observed time ends after ``t_N``;
+it then has no observed passage and is right-censored. It is not one without a
+declared observation span, with a span that ends one time unit after ``t_N``
+(more generally, one that holds no lattice instant after ``t_N``), or when a gap
+directly after ``t_N`` reaches the end of the span. Returns `1:N` or
+`1:(N - 1)`.
+"""
+function candidate_indices(s::QuantizedSeries)
+    N = length(s)
+    return last(stretches(s)).last > last(s.times) ? (1:N) : (1:(N - 1))
 end
 
 """
@@ -657,11 +679,13 @@ at most the cadence apart, and with `detect = :none` the record is complete outs
 bound the true wait including the passages a gap may hide (the `:exact`
 convention); in `:elapsed` mode an index without an observed passage is
 censored at the last observable instant of the record (see
-[`WaitingTimeDistribution`](@ref)). Index `N` is never a candidate and is
-reported as right-censored with both bounds zero. `class` is a
+[`WaitingTimeDistribution`](@ref)). Index `N` has no later observation, so
+`τ[N]` is zero and the index is right-censored: with `lower = C_N`, possibly
+zero, and the sentinel `upper` when it is a candidate
+([`candidate_indices`](@ref)), with both bounds zero otherwise. `class` is a
 `Vector{UInt8}`; `lower` and `upper` are in the time unit of `s`, with the
-element type of `s.times`. A negative waiting time is refused with an
-`ArgumentError` naming its index.
+element type of `s.times`. A negative waiting time, and a nonzero `τ[N]`, are
+refused with an `ArgumentError` naming the index.
 """
 function classify(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
     N = length(s)
@@ -672,6 +696,9 @@ function classify(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}) where {Tv,
                 throw(ArgumentError("waiting time $(τ[n]) of index $n is negative"))
         end
     end
+    τ[N] == 0 || throw(ArgumentError(
+        "waiting time $(τ[N]) of index $N is not zero: no observation follows the last one",
+    ))
     C = stretch_horizons(s)
     class = Vector{UInt8}(undef, N)
     lower = Vector{Tt}(undef, N)
@@ -693,16 +720,22 @@ function classify(τ::AbstractVector{Tt}, s::QuantizedSeries{Tv, Tt}) where {Tv,
         end
     end
     class[N] = CLASS_RIGHT_CENSORED
-    lower[N] = zero(Tt)
-    upper[N] = zero(Tt)
+    if N in candidate_indices(s)
+        lower[N] = C[N]
+        upper[N] = typemax(Tt)
+    else
+        lower[N] = zero(Tt)
+        upper[N] = zero(Tt)
+    end
     return class, lower, upper
 end
 
 """
 $(TYPEDSIGNATURES)
 
-Number of candidate indices ``n \\in 1:N-1`` of `s` from which a wait of `k`
-time units is observable, a property of the record alone (times, sampling step,
+Number of candidate indices of `s` ([`candidate_indices`](@ref)), index `N`
+among them when an observable instant follows the last observation, from which
+a wait of `k` time units is observable, a property of the record alone (times, sampling step,
 observation span, gaps). In `:exact` mode every lattice instant of
 ``(t_n, t_n + k]`` must be observable, that is ``k \\le C_n`` with ``C_n`` the
 horizon of [`classify`](@ref); in `:elapsed` mode the instant ``t_n + k`` must
@@ -740,19 +773,19 @@ function admissible_starts(s::QuantizedSeries{Tv, Tt}, ks::AbstractVector{<:Inte
     for k in ks
         k >= 1 || throw(ArgumentError("a wait length must be at least 1, got $k"))
     end
-    N = length(s)
     Δ = bound_step(s)
     out = zeros(Int, length(ks))
-    N == 1 && return out
+    # empty for a single observation that is not a candidate: every count is then zero
+    cands = candidate_indices(s)
     if mode === :exact
-        sorted = sort!(stretch_horizons(s)[1:(N - 1)])
+        sorted = sort!(stretch_horizons(s)[cands])
         for (i, k) in enumerate(ks)
             rem(k, Δ) == 0 || continue
             # candidates with C_n >= k
-            out[i] = (N - 1) - (searchsortedfirst(sorted, k) - 1)
+            out[i] = length(cands) - (searchsortedfirst(sorted, k) - 1)
         end
     else
-        candidates = view(s.times, 1:(N - 1))
+        candidates = view(s.times, cands)
         runs = stretches(s)
         for (i, k) in enumerate(ks)
             rem(k, Δ) == 0 || continue
@@ -779,19 +812,26 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Counts of the classes over the candidate indices `1:N-1`, as the named tuple
-`(n_candidates, n_exact, n_gap_crossing, n_right_censored)`.
+Counts of the classes `class` of the indices of `s` over its candidate indices
+([`candidate_indices`](@ref): `1:N-1`, and `N` as well when an observable
+instant follows the last observation), as the named tuple
+`(n_candidates, n_exact, n_gap_crossing, n_right_censored)` with
+`n_candidates = length(candidate_indices(s))`. A `class` of another length than
+`s` is refused with a `DimensionMismatch`.
 """
-function class_totals(class::AbstractVector{UInt8})
-    N = length(class)
+function class_totals(class::AbstractVector{UInt8}, s::QuantizedSeries)
+    length(class) == length(s) || throw(DimensionMismatch(
+        "$(length(class)) classes for $(length(s)) observations",
+    ))
+    candidates = candidate_indices(s)
     n_exact = n_gap = n_cens = 0
-    @inbounds for n in 1:(N - 1)
+    @inbounds for n in candidates
         c = class[n]
         n_exact += c == CLASS_EXACT
         n_gap += c == CLASS_GAP_CROSSING
         n_cens += c == CLASS_RIGHT_CENSORED
     end
-    return (n_candidates = N - 1, n_exact = n_exact, n_gap_crossing = n_gap,
+    return (n_candidates = length(candidates), n_exact = n_exact, n_gap_crossing = n_gap,
         n_right_censored = n_cens)
 end
 

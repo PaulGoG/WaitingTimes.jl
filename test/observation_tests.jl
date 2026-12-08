@@ -121,23 +121,123 @@
         class, lower, upper = classify(τ, s)
         @test class[1:3] == [G, G, E]
         @test lower[1:3] == [7, 2, 3] && upper[1:3] == [28, 23, 3]
-        @test histogram(class, s, :exact) == Dict(2 => 1, 7 => 1)
-        @test isempty(histogram(class, s, :elapsed))
+        # the session stays open for four units after the last event: index 4 is a
+        # candidate, right-censored at the close
+        @test candidate_indices(s) == 1:4
+        @test (class[4], lower[4], upper[4]) == (R, 4, typemax(Int64))
+        @test histogram(class, s, :exact) == Dict(2 => 1, 4 => 1, 7 => 1)
+        @test histogram(class, s, :elapsed) == Dict(4 => 1)
         none = classify(waiting_times(s, 6), s)[1]
-        @test histogram(none, s, :exact) == Dict(2 => 1, 7 => 2)
+        @test histogram(none, s, :exact) == Dict(2 => 1, 4 => 1, 7 => 2)
         # the record ends at the close of the last session, not at the last event
-        @test histogram(none, s, :elapsed) == Dict(7 => 1, 27 => 1, 32 => 1)
+        @test histogram(none, s, :elapsed) == Dict(4 => 1, 7 => 1, 27 => 1, 32 => 1)
         bare = observed(values, times; detect = :none, declared = closure)
         @test histogram(classify(waiting_times(bare, 6), bare)[1], bare, :elapsed) ==
               Dict(3 => 1, 23 => 1, 28 => 1)
-        @test admissible_starts(s, 1:8; mode = :exact) == [3, 3, 2, 2, 2, 2, 2, 0]
-        @test admissible_starts(s, [3, 8, 23, 28]; mode = :elapsed) == [2, 0, 2, 1]
+        @test candidate_indices(bare) == 1:3
+        # horizons 7, 2, 7, 4; instants 5, 30 and 33 observable three units on
+        @test admissible_starts(s, 1:8; mode = :exact) == [4, 4, 3, 3, 2, 2, 2, 0]
+        @test admissible_starts(s, [3, 8, 23, 28]; mode = :elapsed) == [3, 0, 2, 1]
         # a cadence below the silences marks them: an inference from silence. The
         # silences {3, …, 6} and {31, …, 34} hold four instants; {8, 9} and {25, 26},
         # on the two sides of the closure, hold two each and are judged one by one
         fine = observed(values, times; cadence = 4, declared = closure, span = (0, 35))
         @test fine.gaps == [(3, 7), (10, 25), (31, 35)]
         @test fine.gap_kinds == ["detected", "session", "detected"]
+        # the detected gap [31, 35) leaves no observable instant after the last event
+        @test candidate_indices(fine) == 1:3
+    end
+
+    @testset "Candidate set" begin
+        tally4(d) = (d.n_candidates, d.n_exact, d.n_gap_crossing, d.n_right_censored)
+        # the candidates are the completed waits and the censored indices
+        function partitions(τ, class, s)
+            return all((:exact, :elapsed)) do mode
+                d = empirical_distribution(τ, threshold(1, s), s, class; mode)
+                d.n_candidates == length(candidate_indices(s)) ==
+                sum(d.counts) + sum(last(WT.censoring_counts(class, s, mode)))
+            end
+        end
+        values, times = [3, 1, 2], [0, 1, 2]
+        # no span: the record ends at its last observation, candidates 1:N-1
+        s = observed(values, times; detect = :none)
+        τ = waiting_times(s, 1)
+        @test τ == [0, 1, 0]
+        class, lower, upper = classify(τ, s)
+        @test candidate_indices(s) == 1:2 && (class[3], lower[3], upper[3]) == (R, 0, 0)
+        @test tally4(empirical_distribution(τ, threshold(1, s), s)) == (2, 1, 0, 1)
+        @test class_totals(class, s) ==
+              (n_candidates = 2, n_exact = 1, n_gap_crossing = 0, n_right_censored = 1)
+        @test histogram(class, s, :exact) == Dict(2 => 1)
+        @test admissible_starts(s, 1:3; mode = :exact) == [2, 1, 0] &&
+              partitions(τ, class, s)
+        # span [0, 6): the three instants after the last observation are observable,
+        # index 3 is a candidate with C_3 = 3
+        s = observed(values, times; detect = :none, span = (0, 6))
+        class, lower, upper = classify(τ, s)
+        @test candidate_indices(s) == 1:3
+        @test class == [R, E, R] && lower == [5, 1, 3]
+        @test upper == [typemax(Int64), 1, typemax(Int64)]
+        @test class_totals(class, s) ==
+              (n_candidates = 3, n_exact = 1, n_gap_crossing = 0, n_right_censored = 2)
+        for mode in (:exact, :elapsed)
+            d = empirical_distribution(τ, threshold(1, s), s; mode)
+            @test tally4(d) == (3, 1, 0, 2) && d.support == [1] && d.counts == [1]
+            @test histogram(class, s, mode) == Dict(3 => 1, 5 => 1)
+            @test admissible_starts(s, 1:6; mode) == [3, 3, 3, 2, 1, 0]
+        end
+        @test partitions(τ, class, s)
+        # a class of index N other than right-censored, or a wait from it, is refused
+        @test_throws ArgumentError empirical_distribution(τ, threshold(1, s), s,
+            UInt8[R, E, E])
+        @test_throws ArgumentError classify([0, 1, 1], s)
+        @test_throws DimensionMismatch class_totals(class[1:2], s)
+        @test_throws MethodError class_totals(class)
+        # a declared gap follows the last observation and observable time follows the
+        # gap: a candidate with C_3 = 0, censored at 5 - 2 on the elapsed clock
+        s = observed(values, times; detect = :none, span = (0, 6), declared = [entry(3, 5)])
+        class, lower, upper = classify(τ, s)
+        @test candidate_indices(s) == 1:3 && class == [R, E, R] && lower == [2, 1, 0]
+        @test tally4(empirical_distribution(τ, threshold(1, s), s)) == (3, 1, 0, 2)
+        @test histogram(class, s, :exact) == Dict(0 => 1, 2 => 1)
+        @test histogram(class, s, :elapsed) == Dict(3 => 1, 5 => 1)
+        @test admissible_starts(s, 1:3; mode = :exact) == [2, 1, 0]
+        @test admissible_starts(s, 1:6; mode = :elapsed) == [2, 1, 1, 1, 1, 0]
+        @test partitions(τ, class, s)
+        # a gap that reaches the end of the span leaves nothing after the last observation
+        s = observed(values, times; detect = :none, span = (0, 6), declared = [entry(3, 6)])
+        @test candidate_indices(s) == 1:2
+        # a sampled record: the lattice instants after the last sample are a detected gap
+        s = observed(values, times; step = 1, span = (0, 5))
+        @test s.gaps == [(3, 5)] && s.gap_kinds == ["detected"]
+        class, lower, upper = classify(τ, s)
+        @test candidate_indices(s) == 1:2 && (class[3], lower[3], upper[3]) == (R, 0, 0)
+        @test tally4(empirical_distribution(τ, threshold(1, s), s)) == (2, 1, 0, 1)
+        # one observation inside a span
+        s = observed([0], [1]; detect = :none, span = (0, 4))
+        τ1 = waiting_times(s, 1)
+        class, lower, upper = classify(τ1, s)
+        @test τ1 == [0] && candidate_indices(s) == 1:1
+        @test (class[1], lower[1], upper[1]) == (R, 2, typemax(Int64))
+        for mode in (:exact, :elapsed)
+            @test tally4(empirical_distribution(τ1, threshold(1, s), s; mode)) ==
+                  (1, 0, 0, 1)
+            @test admissible_starts(s, 1:3; mode) == [1, 1, 0]
+        end
+        @test partitions(τ1, class, s)
+        # one observation without a span: no candidate
+        s = observed([0], [1]; detect = :none)
+        @test isempty(candidate_indices(s)) && admissible_starts(s, 1:3) == [0, 0, 0]
+        @test tally4(empirical_distribution(waiting_times(s, 1), threshold(1, s), s)) ==
+              (0, 0, 0, 0)
+        # the span end as an anchor of detection: span [0, 10), event at 5, closure
+        # [7, 8), cadence 2 detects [0, 5) and [8, 10); instant 6 stays observable
+        s = observed([0], [5]; cadence = 2, declared = [entry(7, 8)], span = (0, 10))
+        @test s.gaps == [(0, 5), (7, 8), (8, 10)]
+        τ5 = waiting_times(s, 1)
+        class, lower, upper = classify(τ5, s)
+        @test candidate_indices(s) == 1:1 && (class[1], lower[1]) == (R, 1)
+        @test partitions(τ5, class, s)
     end
 
     @testset "Losses before the first and after the last sample" begin
@@ -320,26 +420,28 @@
             end
             O = [x for x in lattice if !(x in unobservable)]
             inO = Set(O)
-            C = map(1:(N - 1)) do n
+            # index N is a candidate when an observable instant follows it
+            nc = maximum(O) > times[N] ? N : N - 1
+            C = map(1:nc) do n
                 k = 0
                 while (times[n] + (k + 1) * Δb) in inO
                     k += 1
                 end
                 k * Δb
             end
-            τ = map(1:(N - 1)) do n
+            τ = map(1:nc) do n
                 m = findfirst(j -> values[j] >= values[n] + d, (n + 1):N)
                 m === nothing ? 0 : times[n + m] - times[n]
             end
-            class = [τ[n] == 0 ? R : τ[n] > C[n] ? G : E for n in 1:(N - 1)]
-            lower = [class[n] == E ? τ[n] : C[n] for n in 1:(N - 1)]
-            upper = [class[n] == R ? typemax(Int64) : τ[n] for n in 1:(N - 1)]
-            exact_cut = map(1:(N - 1)) do n
+            class = [τ[n] == 0 ? R : τ[n] > C[n] ? G : E for n in 1:nc]
+            lower = [class[n] == E ? τ[n] : C[n] for n in 1:nc]
+            upper = [class[n] == R ? typemax(Int64) : τ[n] for n in 1:nc]
+            exact_cut = map(1:nc) do n
                 class[n] == R && return R
                 class[n] == E && return τ[n] > H ? R : E
                 return C[n] + Δb > H ? R : G
             end
-            elapsed_cut = [class[n] == R || τ[n] > H ? R : class[n] for n in 1:(N - 1)]
+            elapsed_cut = [class[n] == R || τ[n] > H ? R : class[n] for n in 1:nc]
             tally(v) = (count(==(E), v), count(==(G), v), count(==(R), v))
             hist(v) = Dict(x => count(==(x), v) for x in unique(v))
             ks = 1:(b - a)
@@ -352,14 +454,14 @@
                     push!(runs, (x, x + 1, 1, Int(x in times)))
                 end
             end
-            return (; O, τ, class, lower, upper, exact = tally(exact_cut),
+            return (; O, nc, τ, class, lower, upper, exact = tally(exact_cut),
                 elapsed = tally(elapsed_cut),
-                exact_hist = hist([C[n] for n in 1:(N - 1) if class[n] != E]),
+                exact_hist = hist([C[n] for n in 1:nc if class[n] != E]),
                 elapsed_hist = hist([maximum(O) - times[n]
-                                     for n in 1:(N - 1) if class[n] == R]),
+                                     for n in 1:nc if class[n] == R]),
                 w_exact = [mod(k, Δb) == 0 ? count(>=(k), C) : 0 for k in ks],
                 w_elapsed = [mod(k, Δb) == 0 ?
-                             count(n -> (times[n] + k) in inO, 1:(N - 1)) : 0 for k in ks],
+                             count(n -> (times[n] + k) in inO, 1:nc) : 0 for k in ks],
                 runs, ks)
         end
         function random_case(rng)
@@ -367,7 +469,9 @@
             declared_step = rand(rng, Bool)
             slots = rand(rng, 4:14)
             t1 = rand(rng, -20:20)
-            keep = unique([1; sort(rand(rng, 2:(slots - 1), rand(rng, 0:slots))); slots])
+            # one case in ten is a single observation
+            keep = rand(rng) < 0.1 ? [1] :
+                   unique([1; sort(rand(rng, 2:(slots - 1), rand(rng, 0:slots))); slots])
             times = t1 .+ Δ .* (keep .- 1)
             span = rand(rng, Bool) ? nothing :
                    (times[1] - rand(rng, 0:3) * Δ - rand(rng, 0:(Δ - 1)),
@@ -404,9 +508,20 @@
             kept_units = Set(x for (g, k) in zip(s.gaps, s.gap_kinds) if k != "detected"
             for x in g[1]:(g[2] - 1))
             ks = collect(ref.ks)
-            return O == ref.O && declared_units == kept_units &&
-                   τ[1:(N - 1)] == ref.τ && class[1:(N - 1)] == ref.class &&
-                   lower[1:(N - 1)] == ref.lower && upper[1:(N - 1)] == ref.upper &&
+            nc = ref.nc
+            detected = [g for (g, k) in zip(s.gaps, s.gap_kinds) if k == "detected"]
+            # the candidates are the completed waits and the censored indices, in both modes
+            partition = all((:exact, :elapsed)) do mode
+                d = empirical_distribution(τ, δ, s; mode)
+                d.n_candidates == nc ==
+                sum(d.counts) + sum(last(WT.censoring_counts(class, s, mode)))
+            end
+            return O == ref.O && declared_units == kept_units && partition &&
+                   candidate_indices(s) == 1:nc &&
+                   (c.cadence === nothing || detect_gaps(s, c.cadence) == detected) &&
+                   (nc == N || (τ[N], class[N], lower[N], upper[N]) == (0, R, 0, 0)) &&
+                   τ[1:nc] == ref.τ && class[1:nc] == ref.class &&
+                   lower[1:nc] == ref.lower && upper[1:nc] == ref.upper &&
                    totals(empirical_distribution(τ, δ, s; mode = :exact, horizon = c.H)) ==
                    ref.exact &&
                    totals(empirical_distribution(
@@ -425,6 +540,10 @@
         @test count(c -> c.span !== nothing, cases) > 1000
         @test count(c -> c.declared_step && c.Δ > 1, cases) > 800
         @test count(c -> !isempty(c.declared) && c.cadence !== nothing, cases) > 600
+        @test count(c -> length(c.times) == 1, cases) > 150
+        @test count(
+            c -> c.cadence !== nothing && fld(c.cadence, c.Δb) > 1 &&
+                 !isempty(c.declared), cases) > 600
         failing = findfirst(!agrees, cases)
         failing === nothing || @info "first disagreeing case" cases[failing]
         @test failing === nothing
@@ -459,12 +578,12 @@
             δ = threshold(c.d, s)
             widened(h) = Dict(Int(k) => v for (k, v) in h)
             ks = collect(ref.ks)
-            return Int.(τ[1:(N - 1)]) == ref.τ && class[1:(N - 1)] == ref.class &&
-                   Int.(lower[1:(N - 1)]) == ref.lower &&
+            return Int.(τ[1:ref.nc]) == ref.τ && class[1:ref.nc] == ref.class &&
+                   Int.(lower[1:ref.nc]) == ref.lower &&
                    all(
                        n -> class[n] == R ? upper[n] == typemax(T) :
                             Int(upper[n]) == ref.upper[n],
-                       1:(N - 1)) &&
+                       1:ref.nc) &&
                    totals(empirical_distribution(τ, δ, s; mode = :exact, horizon = c.H)) ==
                    ref.exact &&
                    widened(histogram(class, s, :exact)) == ref.exact_hist &&
@@ -751,7 +870,9 @@
         none = fill(R, length(t))
         last_instant = span[2] - 1
         times_e, counts_e = WT.censoring_counts(none, calendar, :elapsed)
-        @test maximum(times_e) == last_instant - t[1] && sum(counts_e) == length(t) - 1
+        @test maximum(times_e) == last_instant - t[1]
+        @test sum(counts_e) == length(candidate_indices(calendar)) ==
+              length(t) - (t[end] == last_instant)
     end
 
     @testset "Pipeline with a declared step and span" begin

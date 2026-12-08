@@ -144,7 +144,7 @@ using .Provenance: effective_config, source_summary
 export Threshold, threshold, quantize, format_threshold, parse_threshold
 export PreparationStep, PreparationRecord, QuantizedSeries
 export detect_gaps, declare_gaps, gap_table, classify, admissible_starts, class_counts,
-       class_totals
+       class_totals, candidate_indices
 export AbstractSearch, NaiveSearch, GuardedSearch, SegmentTreeSearch, FenwickSweep,
        StreamingSearch, DeviceSearch, device_search, waiting_times, waiting_times!
 export StreamingState, DistributionAccumulator, pending

@@ -44,7 +44,7 @@ struct WaitingTimeDistribution{Tt <: Integer}
     pmf::Vector{Float64}
     "cumulative distribution ``P(\\tau \\le k)``"
     cdf::Vector{Float64}
-    "candidate indices, `N - 1`"
+    "candidate indices ([`candidate_indices`](@ref)): `N - 1`, or `N` when an observable instant follows the last observation"
     n_candidates::Int
     "waits with no gap before the passage"
     n_exact::Int
@@ -73,8 +73,10 @@ observed time holding the index (the exact class of [`classify`](@ref)). With
 `horizon = H` (in the time unit of `s`) the waits known to exceed `H` are
 counted as right-censored, as [`WaitingTimeDistribution`](@ref) states for each
 mode, which reproduces the snapshot of an [`OnlineWaitingTimes`](@ref)
-estimator with the same horizon on a series without gaps (a stream counts
-every resolved wait as exact). A horizon below 1 or above `typemax(Int64)`, the
+estimator with the same horizon on a series without gaps and without observable
+time after its last observation (a stream declares no end of observation, so
+its candidates are the samples seen but the last; it counts every resolved wait
+as exact). A horizon below 1 or above `typemax(Int64)`, the
 type in which the distribution records it, is refused with an `ArgumentError`.
 """
 function empirical_distribution(
@@ -89,7 +91,7 @@ $(TYPEDSIGNATURES)
 
 Empirical distribution from waiting times whose classes ([`classify`](@ref))
 are already known. `class` must be the classification `classify(τ, s)` gives at
-every candidate index; any other is refused with an `ArgumentError`, and
+every index; any other is refused with an `ArgumentError`, and
 waiting times or classes of another length than the series with a
 `DimensionMismatch`, a `horizon` below 1 or above `typemax(Int64)` with an
 `ArgumentError`. `class` is left unchanged: the waits a `horizon` censors
@@ -115,7 +117,7 @@ function empirical_distribution(
         throw(DimensionMismatch("$(length(τ)) waiting times for $(length(s)) observations"))
     check_classes(class, τ, s)
     class = horizon === nothing ? class : censor_beyond(class, τ, s, horizon, mode)
-    acc = class_totals(class)
+    acc = class_totals(class, s)
     keep = mode === :elapsed ? (CLASS_EXACT, CLASS_GAP_CROSSING) : (CLASS_EXACT,)
     N = length(τ)
     sample = Tt[]
@@ -134,20 +136,23 @@ function empirical_distribution(
 end
 
 """
-Refuse classes other than those [`classify`](@ref) gives `τ` on `s` at the
-candidate indices `1:N-1`: right-censored exactly where `τ` is zero,
-gap-crossing where `τ[n]` exceeds the horizon ``C_n`` of the index (the elapsed
-time to the end of the stretch of observed time that holds `t_n`), exact
-otherwise. A waiting time that is negative or reaches beyond the last
-observation belongs to no index of `s` and is refused as well. One pass over
-the stretches and the indices.
+Refuse classes other than those [`classify`](@ref) gives `τ` on `s` at every
+index, index `N` included, so that a wrong class of `N` cannot enter the totals
+of a series on which it is a candidate ([`candidate_indices`](@ref)):
+right-censored exactly where `τ` is zero, gap-crossing where `τ[n]` exceeds the
+horizon ``C_n`` of the index (the elapsed time to the end of the stretch of
+observed time that holds `t_n`), exact otherwise. A waiting time that is
+negative or reaches beyond the last observation belongs to no index of `s` and
+is refused as well; in particular `τ[N]` must be zero and `class[N]`
+right-censored. One pass over the stretches and the indices.
 """
 function check_classes(class::AbstractVector{UInt8}, τ::AbstractVector{Tt},
         s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
     C = stretch_horizons(s)
     times = s.times
     t_last = last(times)
-    for n in 1:(length(τ) - 1)
+    # index N included: τ[N] must be zero and class[N] right-censored
+    for n in 1:length(τ)
         # the record fits the time type, so the difference cannot wrap
         0 <= τ[n] <= t_last - times[n] || throw(ArgumentError(
             "waiting time $(τ[n]) of index $n is not one of the series: the last " *
@@ -223,8 +228,10 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Histogram of the censoring times of the candidate indices (`1:N-1`) of `s` that
-the distribution of `mode` does not count, so that the distribution and the
+Histogram of the censoring times of the candidate indices of `s`
+([`candidate_indices`](@ref): `1:N-1`, and `N` as well when an observable
+instant follows the last observation) that the distribution of `mode` does not
+count, so that the distribution and the
 histogram form a right-censored sample. In `:elapsed` mode these are the indices
 without an observed passage, censored at the elapsed time to the last
 observable instant of the record, the last instant of its last stretch of
@@ -259,7 +266,7 @@ function censoring_counts(class::AbstractVector{UInt8},
         "$(length(class)) classes for $(length(s)) observations",
     ))
     times = s.times
-    candidates = 1:(length(class) - 1)
+    candidates = candidate_indices(s)
     bounds = if mode === :exact
         C = stretch_horizons(s)
         Tt[C[n] for n in candidates if class[n] != CLASS_EXACT]
