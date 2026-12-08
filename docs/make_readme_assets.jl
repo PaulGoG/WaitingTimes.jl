@@ -452,11 +452,17 @@ if wanted("timings")
         end
     end
     load_after = collect(Sys.loadavg())
+    # y limits a factor of two beyond the measured range, so that no marker touches the
+    # frame, ticked at the powers of ten they enclose
+    shortest, longest = extrema(Iterators.flatten(values(timings)))
+    ylimits = (shortest / 2, 2 * longest)
     fig = with_theme(THEME) do
         fig = Figure(; size = (1200, 600))
         ax = Axis(fig[1, 1]; yscale = log10, xlabel = "Series length and threshold",
             ylabel = "Wall time per threshold [s]", xticks = (1:length(labels), labels),
-            xticklabelsize = 18, yticks = WaitingTimes.power_of_ten_ticks(-4, 1))
+            xticklabelsize = 18, limits = (nothing, ylimits),
+            yticks = WaitingTimes.power_of_ten_ticks(
+                floor(Int, log10(ylimits[1])), ceil(Int, log10(ylimits[2]))))
         x = 1:length(labels)
         for (name, _, color) in kernels
             scatterlines!(
