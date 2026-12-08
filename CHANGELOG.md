@@ -61,13 +61,15 @@ declarations (provenance schema 7). Every entry under Changed is breaking.
   has the union of the kinds, in the order of `GAP_KINDS` reversed, and the
   sorted distinct sources of its parts, joined by `;`; an entry that merges with
   nothing keeps its source as given. The result no longer depends on the order
-  of successive `declare_gaps` calls nor on the names of the kinds; within one
-  call it never depended on the order of the entries. `unknown` is kept in a joined kind
+  of successive `declare_gaps` calls nor on the names of the kinds; since 0.9.0
+  it did not depend on the order of the entries within one call. `unknown` is kept in a joined kind
   (`hole+unknown`). Touching entries without a common kind stay separate.
 - `class_totals(class, s)` takes the series, over whose candidate indices it
   counts; the one-argument method is removed.
 - Provenance schema 7 (`waitingtimes-provenance/7`). Identifiers are unchanged.
-  A collection of schema 6 or earlier is read as written and is not extended;
+  A collection of schema 6 or earlier is read as written and is not extended
+  (a joined kind that such a collection stores out of order is read in its
+  canonical form);
   functions evaluated on its loaded series (`classify`, `admissible_starts`,
   `censoring_counts`) follow the rules of this version.
 - `describe` takes the share of gaps over the span of the model, `[t_1, t_N + 1)`
@@ -80,7 +82,7 @@ declarations (provenance schema 7). Every entry under Changed is breaking.
   `positions` does not fit. `ks_distance` compares supports beyond
   `typemax(Int64)` exactly.
 - Arguments outside the time type are refused with an `ArgumentError` naming
-  them, and a declared interval whose end is not an integer likewise. A joined
+  them, and a declared interval whose end is not a whole number likewise. A joined
   kind must be canonical, its parts distinct, none of them `detected`, in the
   order of the merge: a series or a declaration with another one
   (`detected+hole`, `hole+session`) is refused. `detect_gaps` refuses times that
@@ -148,11 +150,11 @@ from which a wait is observable follow from the stretches of observed time
   time units is observable, a property of the record alone. In `:exact` mode it
   is the weight of a law truncated by a sampled record, provided the span and
   the gaps depend neither on the values nor on the times of the samples and
-  the wait has one law at every start; on an event-driven record this version
-  leaves the last observation out of the count, which 0.10.0 changes:
-  `N - k/step` on a complete regular record with a declared step, and the sum
-  of `(length - k/step)_+` over the segments of a regular record whose every
-  missing sample is a gap.
+  the wait has one law at every start: `N - k/step` on a complete regular
+  record with a declared step, and the sum of `(length - k/step)_+` over the
+  segments of a regular record whose every missing sample is a gap. On an
+  event-driven record this version leaves the last observation out of the
+  count, which 0.10.0 changes.
 - `segments.csv` gains the column `positions`, the number of lattice instants of
   a segment (those of the declared step, else time units), and `[series]` the
   keys `sampling_step_declared`, `span` and `span_declared`.

@@ -552,7 +552,7 @@
             end
             # the detected gaps are a subset of those of the region-sum rule, and the
             # two rules agree where no declared interval hides a lattice instant and
-            # where the cadence does not exceed the step
+            # where the cadence is below twice the step
             rules = issubset(ref.O_summed, ref.O) &&
                     (ref.hiding && c.cadence !== nothing && fld(c.cadence, c.Δb) > 1 ||
                      ref.O_summed == ref.O)
@@ -762,8 +762,8 @@
         kinds = ("declared", "hole", "gap", "session", "unknown")
         for _ in 1:500
             entries = Entry[let a = rand(rng, 0:14)
-                                ent(a, a + rand(rng, 1:5), rand(rng, kinds), rand(rng, (
-                                    "p", "q", "p;q")))
+                                ent(a, a + rand(rng, 1:5), rand(rng, kinds),
+                                    rand(rng, ("p", "q", "p;q", "q;p", "", ";a")))
                             end
                             for _ in 1:rand(rng, 1:6)]
             k = rand(rng, 0:length(entries))
@@ -781,8 +781,9 @@
                 held = [e for e in entries if m.start <= e.start && e.stop <= m.stop]
                 parts(m) == union(parts.(held)...) &&
                     (length(held) == 1 ? m.source == only(held).source :
-                     split(m.source, ';') ==
-                     sort!(unique!(vcat((split(e.source, ';') for e in held)...))))
+                     filter(!isempty, split(m.source, ';')) ==
+                     sort!(unique!(filter!(!isempty,
+                        vcat((split(e.source, ';') for e in held)...)))))
             end
         end
     end

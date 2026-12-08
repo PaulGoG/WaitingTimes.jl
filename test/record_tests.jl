@@ -103,6 +103,8 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             two = generate(load_settings(config(dir, "b"; declared = "copy.toml",
                 values = [1.0, 2.0])))
             @test two.id == one.id && two.computed == ["2"]
+            # the stored gap table is that of the first session
+            @test load_series(load_collection(one.dir)).gap_sources == ["first.toml"]
             # the index axis: a second session reads back what the first stored
             first_index = generate(load_settings(config(dir, "i"; declared = "first.toml",
                 axis = "index", root = "index")))
@@ -124,6 +126,21 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
                 @test stored.gap_sources == [source] && stored.gap_kinds == ["hole"]
                 @test generate(load_settings(config(dir, "b"; declared = "hole.toml",
                     values = [1.0, 2.0]))).computed == ["2"]
+            end
+        end
+    end
+
+    @testset "A joined kind stored out of order is read in canonical form" begin
+        # versions before 0.10 stored a joined kind as it was declared
+        for (stored, canonical) in ("hole+session" => "session+hole", "hole+hole" => "hole",
+            "detected+hole" => "hole", "session+hole" => "session+hole")
+            mktempdir() do dir
+                inputs(dir)
+                made = generate(load_settings(config(dir, "a"; declared = "hole.toml"))).dir
+                gaps = joinpath(made, "gaps.csv")
+                write(gaps, replace(read(gaps, String), ",hole," => "," * stored * ","))
+                @test occursin(stored, read(gaps, String))
+                @test load_series(load_collection(made)).gap_kinds == [canonical]
             end
         end
     end

@@ -14,6 +14,7 @@ using DataFrames: DataFrame, nrow
 using Dates: DateTime
 using DocStringExtensions: TYPEDFIELDS, TYPEDSIGNATURES
 using ..WaitingTimes: WaitingTimes, INT32_NARROWING_LIMIT, QuantizedSeries, Threshold,
+                      canonical_kind,
                       WaitingTimeDistribution,
                       counts,
                       cumulative, format_threshold, gap_entries, parse_threshold,
@@ -176,17 +177,21 @@ Gap list of a table written by [`write_gap_file`](@ref), as named tuples
 `(start, stop, kind, source)`; tables of collections written before the kinds
 were recorded (columns `start, stop` only) read back with kind `"unknown"`.
 `kind` and `source` are read as text whatever they hold (`"2024"`, `"true"`),
-`start` and `stop` as integers.
+`start` and `stop` as integers. A joined kind is returned in canonical form
+(`"hole+session"` as `"session+hole"`): versions before 0.10 stored it as it was
+declared.
 """
 function read_gap_file(path::AbstractString)
-    # free text is not inferred; the columns may be absent in older tables
-    table = CSV.read(path, DataFrame; types = Dict(:kind => String, :source => String),
-        validate = false, CSV_READ_TYPES...)
+    # free text is not inferred; older tables lack the two columns, so only those
+    # the header names are pinned
+    header = split(readline(path), ',')
+    pinned = Dict(Symbol(c) => String for c in ("kind", "source") if c in header)
+    table = CSV.read(path, DataFrame; types = pinned, CSV_READ_TYPES...)
     n = nrow(table)
     starts = n == 0 ? Int64[] : Vector{Int64}(table.start)
     stops = n == 0 ? Int64[] : Vector{Int64}(table.stop)
-    kinds = hasproperty(table, :kind) && n > 0 ? text_column(table.kind) :
-            fill("unknown", n)
+    kinds = hasproperty(table, :kind) && n > 0 ?
+            canonical_kind.(text_column(table.kind)) : fill("unknown", n)
     sources = hasproperty(table, :source) && n > 0 ? text_column(table.source) : fill("", n)
     return [(start = a, stop = b, kind = k, source = src)
             for (a, b, k, src) in zip(starts, stops, kinds, sources)]

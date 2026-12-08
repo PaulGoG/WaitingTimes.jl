@@ -1021,7 +1021,7 @@ integer or lies outside `Int64` is refused with an `ArgumentError` naming the
 argument `name` and the value.
 """
 function int64_argument(x, name::AbstractString)
-    x isa Real && isinteger(x) ||
+    (x isa Real && !(x isa Bool) && isinteger(x)) ||
         throw(ArgumentError("$name must be an integer, got $(repr(x))"))
     typemin(Int64) <= x <= typemax(Int64) ||
         throw(ArgumentError("$name = $x lies outside Int64"))

@@ -84,14 +84,16 @@ the observable set (span and gaps) is independent of the values and of the
 times of the samples of the source, and the wait has one law ``p`` at every
 admissible start; on a sampled record ``w(k)`` is fixed by the gaps and the
 expected count is ``w(k)\,p(k)``. On a complete regular record of ``N``
-samples the weight is ``N - k/Δ`` for ``k`` a positive multiple of ``Δ`` up to
+samples with the declared step ``Δ`` the weight is ``N - k/Δ`` for ``k`` a
+positive multiple of ``Δ`` up to
 ``(N - 1)Δ``, and on a regularly sampled record whose every missing sample is
 a gap ``w(k) = \sum_s (L_s - k/Δ)_+`` with ``L_s`` the `length` column of
 `segments.csv` and ``Δ`` the sampling period; neither form holds for irregular
 time stamps. In `:elapsed` mode ``w(k)`` states where a wait of ``k`` can be
 recorded, and no more: on a record without gaps the two modes coincide and the
-identity holds under the same conditions, whereas on a gapped record the
-`:elapsed` count at ``k`` is not ``w(k)\,p(k)``, a passage hidden in a loss
+identity holds under the same conditions, whereas on a record with gaps
+between its observations the expected `:elapsed` count at ``k`` is in general
+not ``\mathrm{E}[w(k)]\,p(k)``, a passage hidden in a loss
 lengthening the recorded wait and a closure adding its length to the waits
 that cross it, whose law then depends on the distance of the start to the
 closure ([Observation record](@ref)). By censoring, the distribution and the censoring

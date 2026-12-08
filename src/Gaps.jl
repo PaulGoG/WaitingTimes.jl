@@ -166,10 +166,11 @@ extent. `declared` holds `(start, stop)` pairs or named tuples with
 `times`, `cadence` at least 1 and at least the step. The gaps are returned
 sorted, as `(start, stop)` pairs in that unit, each the half-open interval
 `[start, stop)`. `Bool` times, times that do not strictly increase, a spacing
-of consecutive times that is not a multiple of a declared `step`, and a step, a
-span end or a declared interval end that is not an integer or lies outside the
-range of the time type, are refused with an `ArgumentError`; `step`, `span` and
-`declared` are validated also when `times` is empty.
+of consecutive times that is not a multiple of a declared `step`, a step or a
+span end outside the range of the time type, an empty span, and a declared
+interval end that is not a whole number or lies outside that range, are refused
+with an `ArgumentError`; `step`, `span` and `declared` are validated also when
+`times` is empty.
 """
 function detect_gaps(times::AbstractVector{Tt}, cadence::Integer; declared = (),
         step::Union{Nothing, Integer} = nothing,
@@ -189,6 +190,10 @@ function detect_gaps(times::AbstractVector{Tt}, cadence::Integer; declared = (),
     # the declarations are validated before the times, also for an empty time vector
     span_t = span === nothing ? nothing :
              checked_interval(Tt, "the observation span", span[1], span[2])
+    span_t === nothing || span_t[1] < span_t[2] ||
+        throw(ArgumentError(
+            "the observation span [$(span_t[1]), $(span_t[2])) is empty",
+        ))
     cover = declared_union(Tt, declared)
     gaps = Tuple{Tt, Tt}[]
     isempty(times) && return gaps

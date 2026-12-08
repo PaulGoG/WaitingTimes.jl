@@ -151,6 +151,17 @@
         @test_throws ArgumentError declare_gaps(plain, [(2.5, 5)])
         @test_throws ArgumentError declare_gaps(plain, [(true, 5)])
         @test_throws ArgumentError detect_gaps([0, 10], 3; declared = [(4.5, 6)])
+        # a whole number of another type is one
+        @test declare_gaps(plain, [(2.0, 5.0)]).gaps == [(2, 5)]
+        @test detect_gaps([0, 10], 3; declared = [(4.0, 6)]) == [(1, 4), (6, 10)]
+        # a Bool is none, as a step, a span end or a time
+        @test_throws ArgumentError QuantizedSeries([0, 0], [0, 10], 0; step = true)
+        @test_throws ArgumentError QuantizedSeries([0, 0], [0, 10], 0; span = (false, 11))
+        @test_throws ArgumentError detect_gaps([0, 10], 3; step = true)
+        @test_throws ArgumentError QuantizedSeries([0.0, 1.0], 0; times = Bool[false, true])
+        timed = raw_from([0.0, 1.0]; times = [0, 10], unit = :second)
+        @test_throws ArgumentError quantized_series(timed, 0; step = true)
+        @test_throws ArgumentError quantized_series(timed, 0; span = (false, 11))
     end
 
     @testset "Times, kinds and classes that are not what they claim" begin
@@ -160,6 +171,9 @@
         @test detect_gaps([0, 10, 20], 15; step = 5) == []
         @test_throws ArgumentError detect_gaps(Bool[false, true], 1)
         @test_throws ArgumentError detect_gaps(Int8[], 1; span = (0, 200))
+        @test_throws ArgumentError detect_gaps(Int8[], 1; span = (5, 0))
+        @test_throws ArgumentError detect_gaps(Int8[], 200; step = 200)
+        @test_throws ArgumentError detect_gaps(Int8[], 1; declared = [(0, 200)])
         @test detect_gaps(Int8[], 1; span = (0, 100)) == []
         @test_throws ArgumentError QuantizedSeries([0.0, 1.0], 0;
             times = UInt64[0, UInt64(10) ^ 19])

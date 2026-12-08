@@ -227,15 +227,35 @@ function check_gap_kind(kind::AbstractString)
 end
 
 """
-Sampling step `step` converted to the time type `Tt`. A step that is not an
-integer, or is a `Bool`, is refused with an `ArgumentError`. On a time type of
+Canonical form of a gap kind read from a collection: its distinct `+`-joined
+parts in the order [`check_gap_kind`](@ref) requires, `detected` dropped from a
+joined kind. Versions before 0.10 stored a joined kind as it was declared and
+treated every kind but the single `detected` as a declaration. A kind with a
+part that is no kind at all is returned as it is, for `check_gap_kind` to
+refuse.
+"""
+function canonical_kind(kind::AbstractString)
+    parts = unique!(String.(split(kind, '+')))
+    all(p -> p in GAP_KINDS || p == "unknown", parts) || return String(kind)
+    length(parts) == 1 && return only(parts)
+    filter!(!=("detected"), parts)
+    rank(p) = something(findfirst(==(p), reverse(GAP_KINDS)), length(GAP_KINDS) + 1)
+    return join(sort!(parts; by = rank), '+')
+end
+
+"a whole number other than a `Bool`: an integer, or a real with an integer value"
+is_whole(x) = x isa Real && !(x isa Bool) && isinteger(x)
+
+"""
+Sampling step `step` converted to the time type `Tt`. A step that is not a
+whole number, or is a `Bool`, is refused with an `ArgumentError`. On a time type of
 finite range (`Bool` and the fixed-width integer types) a step outside the
 range of `Tt` is refused with an `ArgumentError` before the conversion, as below
 1 or as beyond `typemax(Tt)`; on any other (`BigInt`) it is converted directly.
 A step below 1 that fits `Tt` is left to the checks of the caller.
 """
 function checked_step(::Type{Tt}, step) where {Tt}
-    (step isa Integer && !(step isa Bool)) ||
+    is_whole(step) ||
         throw(ArgumentError("the sampling step must be an integer, got $(repr(step))"))
     Tt <: Union{Bool, Base.BitInteger} || return Tt(step)
     typemin(Tt) <= step <= typemax(Tt) && return Tt(step)
@@ -244,15 +264,15 @@ function checked_step(::Type{Tt}, step) where {Tt}
 end
 
 """
-Interval `(a, b)` converted to the time type `Tt`. An end that is not an
-integer, or is a `Bool`, is refused with an `ArgumentError` that names the
+Interval `(a, b)` converted to the time type `Tt`. An end that is not a whole
+number, or is a `Bool`, is refused with an `ArgumentError` that names the
 interval as `what`. On a time type of finite range (`Bool` and the fixed-width
 integer types) an end outside the range of `Tt` is refused in the same way,
 before the conversion; on any other (`BigInt`) the ends are converted directly.
 """
 function checked_interval(::Type{Tt}, what::AbstractString, a, b) where {Tt}
     for x in (a, b)
-        (x isa Integer && !(x isa Bool)) || throw(ArgumentError(
+        is_whole(x) || throw(ArgumentError(
             "$what [$a, $b) has the end $(repr(x)), which is not an integer",
         ))
     end
@@ -349,6 +369,9 @@ function QuantizedSeries(x::AbstractVector{<:Union{Missing, Real}}, digits::Inte
     else
         length(times) == length(x) ||
             throw(DimensionMismatch("times ($(length(times))) and values ($(length(x))) differ in length"))
+        eltype(times) === Bool && throw(ArgumentError(
+            "times must be integers other than Bool, got Bool times",
+        ))
         t_observed = times[observed]
         for x_t in t_observed
             typemin(Int64) <= x_t <= typemax(Int64) || throw(ArgumentError(
