@@ -9,7 +9,9 @@ Keep a Changelog and the project adheres to Semantic Versioning.
 
 - `power_of_ten_ticks(lo, hi)` (CairoMakie extension): tick positions
   `10^lo, …, 10^hi` of a logarithmic axis whose labels carry the exponent as a
-  superscript in the font of the tick label. `plot_distribution` uses it.
+  superscript in the font of the tick label. The labels are `Makie.RichText`
+  values, where those of `decade_ticks` are strings. `plot_distribution` uses
+  it.
 - `[thresholds].points_per_power_of_ten`, the density of the logarithmic
   threshold grid, and the field `Settings.points_per_power_of_ten`.
 
@@ -18,8 +20,10 @@ Keep a Changelog and the project adheres to Semantic Versioning.
 - `decade_ticks`: use `power_of_ten_ticks`. The function still returns its
   labels in Unicode superscript characters.
 - `[thresholds].points_per_decade`: write `points_per_power_of_ten`. The earlier
-  name is read with a warning, and a configuration that gives both is refused.
-  The field `Settings.points_per_decade` is gone.
+  name is read with a warning. A configuration that gives both names is
+  refused, also when one comes from its `base_config`: the two files must use
+  the same name. `Settings.points_per_decade` reads the renamed field with a
+  deprecation warning.
 
 ### Fixed
 

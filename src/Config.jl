@@ -127,6 +127,19 @@ Base.@kwdef struct Settings
     raw::Dict{String, Any}
 end
 
+# The field `points_per_power_of_ten` under its earlier name. When the earlier names are
+# removed, the key `points_per_decade` must be refused by name: as an unknown key it
+# would only warn, and the grid would silently take the default density.
+function Base.getproperty(settings::Settings, name::Symbol)
+    if name === :points_per_decade
+        Base.depwarn(
+            "`Settings.points_per_decade` is deprecated, use `points_per_power_of_ten`",
+            :points_per_decade)
+        return getfield(settings, :points_per_power_of_ten)
+    end
+    return getfield(settings, name)
+end
+
 "recognised keys per section, for typo warnings"
 const KNOWN_KEYS = Dict(
     "" => ["base_config", "input", "preprocessing", "gaps", "quantization", "thresholds",
@@ -641,7 +654,8 @@ function parse_thresholds(raw, digits, auto_max_digits)
     threshold_step = as_float(get(thr, "step", 0.0), "thresholds", "step"; min = 0.0)
     haskey(thr, "points_per_decade") && haskey(thr, "points_per_power_of_ten") &&
         throw(ArgumentError("[thresholds] points_per_decade is the deprecated name of " *
-                            "points_per_power_of_ten: give one of them"))
+                            "points_per_power_of_ten: give one of them (a configuration " *
+                            "and its base_config must use the same name)"))
     haskey(thr, "points_per_decade") &&
         @warn "[thresholds] points_per_decade is deprecated: write points_per_power_of_ten"
     density_key = haskey(thr, "points_per_decade") ? "points_per_decade" :

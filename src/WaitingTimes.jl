@@ -120,21 +120,23 @@ function stroke_color end
 """
     power_of_ten_ticks(lo::Integer, hi::Integer)
 
-Tick positions `10^lo, …, 10^hi` of a logarithmic axis with the labels `1`,
-`10`, `10²`, … (`10^0` as `1`, `10^1` as `10`), the exponent set as a
-superscript in the font of the tick label; pass the result as `xticks` or
-`yticks`. Throws an `ArgumentError` when `lo > hi`. Provided by the CairoMakie
-extension.
+Ticks of a logarithmic axis at the powers of ten from `10^lo` to `10^hi`.
+Returns `(positions, labels)`: the positions `10.0 .^ (lo:hi)` and one
+`Makie.RichText` label for each, `1`, `10`, `10²`, … (`10^0` as `1`, `10^1` as
+`10`), the exponent set as a superscript in the font of the tick label. Pass
+the result as `xticks` or `yticks`. Throws an `ArgumentError` when `lo > hi`.
+Provided by the CairoMakie extension.
 """
 function power_of_ten_ticks end
 
 """
     decade_ticks(lo::Integer, hi::Integer)
 
-Deprecated: use [`power_of_ten_ticks`](@ref). The same tick positions, with the
-exponent of each label written in Unicode superscript characters; the text font
-of [`figure_theme`](@ref) holds only three of them, so the others are drawn in
-a fallback font. Provided by the CairoMakie extension.
+Deprecated: use [`power_of_ten_ticks`](@ref). The same tick positions, with
+labels that are strings, the exponent written in Unicode superscript
+characters; the text font of [`figure_theme`](@ref) holds only three of them,
+so the others are drawn in a fallback font. Provided by the CairoMakie
+extension.
 """
 function decade_ticks end
 

@@ -433,15 +433,13 @@ if wanted("timings")
         ("Fenwick sweep", FenwickSweep(), :royalblue3), (
             "Streaming", StreamingSearch(), :seagreen)]
     timings = Dict{String, Vector{Float64}}(name => Float64[] for (name, _, _) in kernels)
-    labels = String[]
+    labels = CairoMakie.Makie.RichText[]
     for Nsize in sizes
         s = QuantizedSeries(random_walk(rng, Nsize), 2)
         for δ in deltas
             thr = threshold(δ, s)
-            push!(labels,
-                @sprintf("%s\nδ = %g",
-                    Nsize == 1_000_000 ? "10⁶" :
-                    Nsize == 100_000 ? "10⁵" : "10⁴", δ))
+            exponent = Nsize == 1_000_000 ? "6" : Nsize == 100_000 ? "5" : "4"
+            push!(labels, rich("10", superscript(exponent), @sprintf("\nδ = %g", δ)))
             for (name, alg, _) in kernels
                 ws = WaitingTimes.workspace(alg, s)
                 waiting_times(s, thr, alg; workspace = ws)          # warm-up

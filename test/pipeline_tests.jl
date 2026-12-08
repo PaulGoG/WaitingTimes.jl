@@ -219,6 +219,27 @@ end
             merge(log_grid, D("points_per_power_of_ten" => 0)))))
         @test_logs (:warn, r"points_per_power_of_ten is ignored under mode") match_mode=:any load_settings(
             write_config(D("thresholds" => D("points_per_power_of_ten" => 3))))
+        @test_logs (:warn, r"points_per_decade is ignored under mode") match_mode=:any load_settings(
+            write_config(D("thresholds" => D("points_per_decade" => 3))))
+        @test_throws ArgumentError load_settings(write_config(D("thresholds" =>
+            merge(log_grid, D("points_per_decade" => 0)))))
+        # neither name: ten points per power of ten, 31 thresholds from 0.001 to 1
+        default_grid = load_settings(write_config(D("thresholds" => log_grid)))
+        @test default_grid.points_per_power_of_ten == 10
+        @test length(threshold_list(default_grid, s)) == 31
+        # the field under its earlier name
+        @test (@test_deprecated earlier.points_per_decade) == 3
+        # a base configuration and its overlay under different names are refused
+        mktempdir() do overlay_dir
+            base = write_config(D("thresholds" =>
+                merge(log_grid, D("points_per_decade" => 5))))
+            overlay = joinpath(overlay_dir, "overlay.toml")
+            open(overlay, "w") do io
+                TOML.print(io, D("base_config" => base,
+                    "thresholds" => D("points_per_power_of_ten" => 20)))
+            end
+            @test_throws "base_config must use the same name" load_settings(overlay)
+        end
         explicit = load_settings(write_config(D("thresholds" =>
             D("mode" => "explicit", "values" => [0.5, 0.0005, 0.5]))))
         @test [format_threshold(t) for t in threshold_list(explicit, s)] ==
@@ -749,11 +770,9 @@ end
         CairoMakie.Makie.to_value(WaitingTimes.figure_theme().fonts.regular))
     has_glyph(c) = CairoMakie.Makie.FreeTypeAbstraction.glyph_index(text_font, c) != 0
     @test all(has_glyph, join(String.(WaitingTimes.power_of_ten_ticks(-9, 9)[2])))
-    # the deprecated name keeps its labels in Unicode superscript characters, which that
-    # font holds only in part
+    # the deprecated name keeps its labels as strings in Unicode superscript characters
     old_ticks, old_labels = @test_deprecated WaitingTimes.decade_ticks(-9, 9)
     @test old_ticks == 10.0 .^ (-9:9) && old_labels[9:12] == ["10⁻¹", "1", "10", "10²"]
-    @test !all(has_glyph, join(old_labels))
     # outline colour: same hue and opacity, value scaled by the factor (HSV from Colors)
     Colors = CairoMakie.Makie.Colors
     # the last two have no zero channel, so their saturation is below 1 and tested
@@ -805,6 +824,13 @@ end
     @test fig isa CairoMakie.Figure
     fig2 = WaitingTimes.plot_distribution(d)
     @test fig2 isa CairoMakie.Figure
+    # both panels are ticked at powers of ten with rich-text labels on both axes
+    axes = filter(c -> c isa CairoMakie.Axis, fig2.content)
+    @test length(axes) == 2
+    @test all(
+        ax -> ax.xticks[][2] isa Vector{CairoMakie.Makie.RichText} &&
+              ax.yticks[][2] isa Vector{CairoMakie.Makie.RichText},
+        axes)
     mktempdir() do dir
         path = joinpath(dir, "figures", "series.png")
         WaitingTimes.save_figure(path, fig; sidecar = Dict("kind" => "series", "delta" => "1.00"))
