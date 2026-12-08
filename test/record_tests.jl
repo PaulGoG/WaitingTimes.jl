@@ -2,7 +2,7 @@
 # collection whose stored series differs from the prepared one, `[series]` keys
 # of a collection, gap files, and the declarations against the input.
 
-using WaitingTimes.Preprocessing: index_series, read_gap_intervals
+using WaitingTimes.Preprocessing: index_series, read_gap_intervals, read_gap_span
 using WaitingTimes.Storage: load_series, read_series_files, write_series_files
 
 @testset "Record checks" begin
@@ -13,11 +13,11 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             "span = [0, 20]\nkind = \"hole\"\nsource = \"loss table\"\nintervals = [[15, 20]]\n")
     end
     function config(dir, name; values = [1.0], declared = "span20.toml", detect = "none",
-            step = 5, root = "c", cadence = nothing)
+            step = 5, root = "c", cadence = nothing, unit = "second", axis = "elapsed")
         path = joinpath(dir, name * ".toml")
         input = Dict{String, Any}("path" => "x.csv", "format" => "csv",
-            "value_column" => "value", "time_column" => "t", "time_unit" => "second",
-            "epoch_unit" => "second", "time_axis" => "elapsed")
+            "value_column" => "value", "time_column" => "t", "time_unit" => unit,
+            "epoch_unit" => unit, "time_axis" => axis)
         step === nothing || (input["sampling_step"] = step)
         gaps = Dict{String, Any}("declared" => declared, "detect" => detect)
         cadence === nothing || (gaps["cadence"] = cadence)
@@ -45,40 +45,86 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
         catch err
             err isa ArgumentError ? err.msg : rethrow()
         end
+    "log records of `f` at info level and above, as (level, message, keywords)"
+    function logged(f)
+        records, _ = Test.collect_test_logs(f; min_level = Base.CoreLogging.Info)
+        return [(r.level, r.message, Dict(r.kwargs)) for r in records]
+    end
 
     @testset "A session compares the series as stored" begin
         mktempdir() do dir
             inputs(dir)
             made = generate(load_settings(config(dir, "a"; declared = "hole.toml"))).dir
-            meta = joinpath(made, "metadata.toml")
-            original = read(meta, String)
             wider() = generate(load_settings(config(dir, "b"; declared = "hole.toml",
                 values = [1.0, 2.0])))
-            # another stored span, another stored step declaration
-            rewrite(t -> t["series"]["span"] = [0, 25], meta)
-            @test occursin("span", message(wider))
-            write(meta, original)
-            rewrite(t -> t["series"]["sampling_step_declared"] = false, meta)
-            @test occursin("step", message(wider))
-            write(meta, original)
-            # another kind, another source of a stored gap
-            gaps = joinpath(made, "gaps.csv")
-            table = CSV.read(gaps, DataFrame)
-            @test table.kind == ["hole"] && table.source == ["loss table"]
-            kept = read(gaps, String)
-            table.kind .= "gap"
-            CSV.write(gaps, table)
-            @test occursin("kind", message(wider))
-            write(gaps, kept)
-            table = CSV.read(gaps, DataFrame)
-            table.source .= "another table"
-            CSV.write(gaps, table)
-            @test occursin("source", message(wider))
-            write(gaps, kept)
-            # nothing was computed by the refused sessions, and the collection as
-            # written is extended
+            # each difference stops the session, whose message names it
+            function refused(file, change, named)
+                path = joinpath(made, file)
+                kept = read(path, String)
+                change(path)
+                msg = message(wider)
+                write(path, kept)
+                return occursin("differs from the one stored", msg) && occursin(named, msg)
+            end
+            meta(f) = path -> rewrite(f, path)
+            table(f) = path -> (t = CSV.read(path, DataFrame); f(t); CSV.write(path, t))
+            @test refused("metadata.toml", meta(t -> t["series"]["span"] = [0, 25]), "span")
+            @test refused("metadata.toml",
+                meta(t -> t["series"]["sampling_step_declared"] = false), "step")
+            @test refused("series.csv", table(t -> t.values[end] += 1), "values")
+            @test refused("gaps.csv", table(t -> t.start .= 16), "gap intervals")
+            @test refused("gaps.csv", table(t -> t.kind .= "gap"), "gap kinds")
+            # the stored times off the declared step: the series cannot be read back
+            @test !isempty(message(() -> begin
+                path = joinpath(made, "series.csv")
+                kept = read(path, String)
+                t = CSV.read(path, DataFrame)
+                t.times[end] += 1
+                CSV.write(path, t)
+                try
+                    wider()
+                finally
+                    write(path, kept)
+                end
+            end))
+            # the refused sessions left the collection as it was, and it is extended
             @test load_collection(made).metadata["series"]["span"] == [0, 20]
             @test wider().computed == ["2"]
+        end
+        # the source of a gap is a label outside the identity: a copy of the gap file
+        # under another name, hence with another source, extends the collection
+        mktempdir() do dir
+            inputs(dir)
+            text = "span = [0, 20]\nkind = \"hole\"\nintervals = [[15, 20]]\n"
+            write(joinpath(dir, "first.toml"), text)
+            write(joinpath(dir, "copy.toml"), text)
+            one = generate(load_settings(config(dir, "a"; declared = "first.toml")))
+            @test load_series(load_collection(one.dir)).gap_sources == ["first.toml"]
+            two = generate(load_settings(config(dir, "b"; declared = "copy.toml",
+                values = [1.0, 2.0])))
+            @test two.id == one.id && two.computed == ["2"]
+            # the index axis: a second session reads back what the first stored
+            first_index = generate(load_settings(config(dir, "i"; declared = "first.toml",
+                axis = "index", root = "index")))
+            second_index = generate(load_settings(config(dir, "j"; declared = "first.toml",
+                axis = "index", root = "index", values = [1.0, 2.0])))
+            @test second_index.id == first_index.id && second_index.computed == ["2"]
+        end
+    end
+
+    @testset "Gap sources and kinds are read back as text" begin
+        for source in ("2024", "2026-12-05", "true", "1e5")
+            mktempdir() do dir
+                inputs(dir)
+                write(joinpath(dir, "hole.toml"),
+                    "span = [0, 20]\nkind = \"hole\"\nsource = \"$source\"\n" *
+                    "intervals = [[15, 20]]\n")
+                made = generate(load_settings(config(dir, "a"; declared = "hole.toml"))).dir
+                stored = load_series(load_collection(made))
+                @test stored.gap_sources == [source] && stored.gap_kinds == ["hole"]
+                @test generate(load_settings(config(dir, "b"; declared = "hole.toml",
+                    values = [1.0, 2.0]))).computed == ["2"]
+            end
         end
     end
 
@@ -95,19 +141,24 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             end
             s = load_series(load_collection(variant(identity)))
             @test s.step == 5 && s.span == (0, 20)
-            for (key, f) in (
+            for (key,
+                f) in (
                 "span" => t -> delete!(t["series"], "span"),
                 "span" => t -> t["series"]["span"] = [0, 35, 99],
                 "span" => t -> t["series"]["span"] = [false, true],
                 "span" => t -> t["series"]["span"] = [20, 0],
+                "span" => t -> t["series"]["span"] = [0, big(2)^63],
                 "span_declared" => t -> t["series"]["span_declared"] = "true",
                 "span_declared" => t -> delete!(t["series"], "span_declared"),
                 "sampling_step_declared" =>
                 t -> t["series"]["sampling_step_declared"] = "true",
                 "sampling_step" => t -> t["series"]["sampling_step"] = "5",
-                "sampling_step" => t -> t["series"]["sampling_step"] = 0)
+                "sampling_step" => t -> t["series"]["sampling_step"] = 0,
+                "sampling_step" => t -> t["series"]["sampling_step"] = big(2)^63,
+                "series" => t -> delete!(t, "series"))
                 copy = variant(f)
-                @test occursin(key, message(() -> load_collection(copy)))
+                msg = message(() -> load_collection(copy))
+                @test occursin(key, msg) && occursin("metadata.toml", msg)
             end
             # a collection of schema 6 is read with its declarations, an earlier one
             # declares neither whatever its [series] table carries
@@ -121,16 +172,31 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
     @testset "Types of a gap file" begin
         mktempdir() do dir
             path = joinpath(dir, "g.toml")
-            for text in ("intervals = [\"ab\"]\n", "intervals = [[false, true]]\n",
-                "intervals = \"\"\n", "intervals = [[1.0, 2.0]]\n",
-                "intervals = [[1.5, 2.5]]\n", "intervals = [[1, 2, 3]]\n",
-                "intervals = [1, 2]\n", "kind = 1\nintervals = [[1, 2]]\n",
-                "source = 1\nintervals = [[1, 2]]\n",
-                "[[gaps]]\nstart = false\nstop = true\n", "[[gaps]]\nstart = 1.5\nstop = 3\n",
-                "[[gaps]]\nstart = 1\nstop = 3\nkind = 2\n",
-                "[[gaps]]\nstart = 1\nstop = 3\nsource = 2\n")
+            for (key,
+                text) in ("intervals" => "intervals = [\"ab\"]\n",
+                "intervals" => "intervals = [[false, true]]\n",
+                "intervals" => "intervals = \"\"\n",
+                "interval" => "intervals = [[1.0, 2.0]]\n",
+                "interval" => "intervals = [[1.5, 2.5]]\n",
+                "interval" => "intervals = [[1, 2, 3]]\n",
+                "interval" => "intervals = [1, 2]\n",
+                "interval" => "intervals = [[0, 9223372036854775808]]\n",
+                "kind" => "kind = 1\nintervals = [[1, 2]]\n",
+                "source" => "source = 1\nintervals = [[1, 2]]\n",
+                "start" => "[[gaps]]\nstart = false\nstop = true\n",
+                "start" => "[[gaps]]\nstart = 1.5\nstop = 3\n",
+                "stop" => "[[gaps]]\nstart = 1\nstop = 9223372036854775808\n",
+                "kind" => "[[gaps]]\nstart = 1\nstop = 3\nkind = 2\n",
+                "source" => "[[gaps]]\nstart = 1\nstop = 3\nsource = 2\n")
                 write(path, text)
-                @test occursin("g.toml", message(() -> read_gap_intervals(path)))
+                msg = message(() -> read_gap_intervals(path))
+                @test occursin("g.toml", msg) && occursin(key, msg)
+            end
+            for text in ("span = [0, 9223372036854775808]\n", "span = [0.0, 5.0]\n",
+                "span = [5, 0]\n", "span = [0, 5, 9]\n")
+                write(path, text)
+                msg = message(() -> read_gap_span(path))
+                @test occursin("g.toml", msg) && occursin("span", msg)
             end
             write(path,
                 "kind = \"hole\"\nintervals = [[1, 2]]\n[[gaps]]\nstart = 4\nstop = 6\n" *
@@ -138,7 +204,7 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             @test [(e.start, e.stop, e.kind, e.source) for e in read_gap_intervals(path)] ==
                   [(1, 2, "hole", "g.toml"), (4, 6, "session", "calendar")]
             write(path, "span = [0, 9]\n")
-            @test isempty(read_gap_intervals(path))
+            @test isempty(read_gap_intervals(path)) && read_gap_span(path) == (0, 9)
         end
     end
 
@@ -156,15 +222,45 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
 
     @testset "Rows without a value under detect = :none" begin
         raw(values, times) = raw_from(values; times = Vector{Int64}(times), unit = :second)
-        # a row without a value off the declared lattice is no missing sample of it
-        @test_logs min_level = Base.CoreLogging.Info quantized_series(
-            raw([1.0, missing, 2.0], [0, 2, 5]), 0; detect = :none, step = 5)
-        # on the lattice it is one, and the instant has a row: the warning alone
-        @test_logs (:warn, r"rows without a value") min_level = Base.CoreLogging.Info quantized_series(
-            raw([1.0, missing, 2.0], [0, 5, 10]), 0; detect = :none, step = 5)
-        # an instant of the lattice without a row: the info message alone
-        @test_logs (:info, r"without a row") min_level = Base.CoreLogging.Info quantized_series(
-            raw([1.0, 2.0], [0, 10]), 0; detect = :none, step = 5)
+        warned(logs, pattern) = [k[:rows]
+                                 for (l, m, k) in logs
+                                 if l == Base.CoreLogging.Warn && occursin(pattern, m)]
+        informed(logs) = [k[:instants] for (l, m, k) in logs if l == Base.CoreLogging.Info]
+        missing_sample, off_lattice = r"rows without a value lie outside",
+        r"off the declared"
+        # a row without a value off the declared lattice is no missing sample of it,
+        # and is reported as such: on the index axis it keeps a row slot
+        logs = logged(() -> quantized_series(raw([1.0, missing, 2.0], [0, 2, 5]), 0;
+            detect = :none, step = 5))
+        @test isempty(warned(logs, missing_sample)) && warned(logs, off_lattice) == [1]
+        @test isempty(informed(logs))
+        # on the lattice it is a missing sample, and the instant has a row
+        logs = logged(() -> quantized_series(raw([1.0, missing, 2.0], [0, 5, 10]), 0;
+            detect = :none, step = 5))
+        @test warned(logs, missing_sample) == [1] && isempty(warned(logs, off_lattice))
+        @test isempty(informed(logs))
+        # an instant of the lattice without a row
+        logs = logged(() -> quantized_series(raw([1.0, 2.0], [0, 10]), 0; detect = :none,
+            step = 5))
+        @test isempty(warned(logs, missing_sample)) && informed(logs) == [1]
+        # the sample index: rows 0 … 5 with observations at 1, 3, 4. Without a span the
+        # row at 2 alone lies between the observations; the span [0, 6) holds the three
+        # rows without a value and nothing else; the span [-2, 8) four instants more
+        sampled = raw_from([missing, 1.0, missing, 2.0, 3.0, missing])
+        logs = logged(() -> quantized_series(sampled, 0; detect = :none, step = 1))
+        @test warned(logs, missing_sample) == [1] && isempty(informed(logs))
+        logs = logged(() -> quantized_series(sampled, 0; detect = :none, step = 1,
+            span = (0, 6)))
+        @test warned(logs, missing_sample) == [3] && isempty(informed(logs))
+        logs = logged(() -> quantized_series(sampled, 0; detect = :none, step = 1,
+            span = (-2, 8)))
+        @test warned(logs, missing_sample) == [3] && informed(logs) == [4]
+        # arguments beyond Int64 are refused by name
+        for kwargs in ((; step = big(2)^70), (; span = (0, big(2)^70)),
+            (; declared = [(big(2)^70, big(2)^70 + 1)]))
+            @test_throws ArgumentError quantized_series(raw([1.0, 2.0], [0, 10]), 0;
+                detect = :none, kwargs...)
+        end
     end
 
     @testset "Declarations against the input" begin
@@ -172,7 +268,9 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             inputs(dir)
             write(joinpath(dir, "outside.toml"), "span = [0, 20]\nintervals = [[18, 24]]\n")
             write(joinpath(dir, "covering.toml"), "span = [0, 20]\nintervals = [[4, 6]]\n")
-            for name in ("outside.toml", "covering.toml")
+            # without a declared span the record ends at its last observation
+            write(joinpath(dir, "beyond.toml"), "intervals = [[11, 14]]\n")
+            for name in ("outside.toml", "covering.toml", "beyond.toml")
                 @test occursin(name,
                     message(() -> prepare(load_settings(config(dir, name; declared = name)))))
             end
@@ -181,8 +279,8 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             write(joinpath(dir, "x.csv"),
                 "t,value\n-5000000000000000000,0\n5000000000000000000,1\n")
             msg = message(() -> prepare(load_settings(config(dir, "far"; declared = "",
-                step = 10))))
-            @test !isempty(msg) && !occursin("multiple", msg)
+                step = 10, unit = "nanosecond"))))
+            @test occursin("record spans", msg) && !occursin("multiple", msg)
         end
     end
 
@@ -197,12 +295,15 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
 
     @testset "Stored integer types" begin
         mktempdir() do dir
-            narrow = QuantizedSeries(UInt8[1, 2], UInt8[0, 10], 0)
+            narrow = QuantizedSeries(UInt8[1, 2], UInt8[0, 10], 0; gaps = [(0x03, 0x05)])
             write_series_files(dir, narrow, :csv)
             back = read_series_files(dir, 0, :sample)
             @test back.times == [0, 10] && eltype(back.times) == Int64
+            @test back.values == [1, 2] && back.gaps == [(3, 5)]
             far = QuantizedSeries([1, 2], UInt64[0, UInt64(typemax(Int64)) + 1], 0)
             @test_throws ArgumentError write_series_files(mktempdir(), far, :csv)
+            wide = QuantizedSeries(Int128[1, Int128(2) ^ 70], [0, 10], 0)
+            @test_throws ArgumentError write_series_files(mktempdir(), wide, :csv)
         end
     end
 end

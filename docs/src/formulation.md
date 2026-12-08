@@ -110,7 +110,7 @@ that is ``k \le C_n``, and in the `:elapsed` convention when the instant
 ``t_n + k`` is observable. The number ``w(k)`` of candidates from which it is
 observable ([`admissible_starts`](@ref)) is a property of the record alone and
 vanishes for a ``k`` off the lattice. On a complete regular record of ``N``
-samples at step ``Δ`` both conventions give
+samples at the declared step ``Δ`` both conventions give
 
 ```math
 w(k) = N - k/Δ
@@ -152,9 +152,10 @@ the values, detected at the cadence of its step, satisfies (b). The same
 conditions make the censored sample valid ([Pipeline](pipeline.md)).
 
 In the `:elapsed` convention ``w(k)`` states where a wait of ``k`` can be
-recorded, and no more. On a record without gaps, under (b) for the span and
-(c), the two conventions coincide and the identity holds with this weight. On
-a gapped record the `:elapsed` count at ``k`` is not ``w(k)\,p(k)``. Where the
+recorded, and no more. On a record without gaps, under (a), (b) for the span
+and (c), the two conventions coincide and the identity holds with this weight.
+On a record with gaps between its observations the expected `:elapsed` count
+at ``k`` is in general not ``\mathrm{E}[w(k)]\,p(k)``. Where the
 source runs through a gap (a loss), a passage hidden in it lengthens the
 recorded wait: counts move from the true wait to longer ones, by the chance of
 a passage at the hidden instants, not by the number or length of the gaps as

@@ -16,7 +16,7 @@ steps = []                                  # ordered tables with an op key; see
 [gaps]
 declared = ""                               # TOML of declared gaps (intervals and/or [[gaps]] tables); "" = none
 detect = "cadence"                          # one of: "none" | "cadence"
-cadence = 1                                 # >= 1; largest spacing between consecutive observations that is not a gap, in time units
+cadence = 1                                 # >= 1, and >= sampling_step under detect = "cadence"; largest spacing of the ends of a silence that is not a gap, in time units
 mode = "elapsed"                            # one of: "elapsed" | "exact"
 
 [quantization]

@@ -87,7 +87,7 @@ A law of the wait that follows a schedule of gaps, as under a diurnal profile
 against sessions, breaks (c). No censoring time computed from the record
 removes such a dependence. A sampled record whose losses do not depend on the
 values, detected at the cadence of its step, satisfies (b). In `:elapsed`
-mode the censored sample is valid on a record without gaps whose last
+mode the censored sample is valid on a complete record without gaps whose last
 observable instant is fixed independently of the observations, with one law
 of the wait at every start: the last sample of a regular sampling grid, or the
 end of a declared span fixed by a calendar or a requested interval. The last
@@ -97,7 +97,7 @@ ends the last stretch, moves it. On a record with gaps the pooled `:elapsed`
 estimate mixes starts with different laws and different censoring times; it is
 not the mixture of their laws. In either mode the waits of overlapping starts
 are serially dependent, so the standard errors of Greenwood's formula, which
-assume independent waits, understate the spread of the estimate.
+assume independent waits, do not hold for the estimate, in either direction.
 
 Index ``N`` is a candidate whenever observable time follows the last
 observation, so no start is left out: on an event-driven record whose span is
@@ -136,8 +136,9 @@ Rerunning with a wider threshold grid adds partitions and appends a session;
 existing partitions are skipped unless `[output].overwrite = true`, in which
 case they are backed up as `<name>#k.<ext>` first. Before it extends a
 collection, a session compares the series it prepared with the stored one in
-values, times, gaps, gap kinds, gap sources, declared step and declared span,
-and stops if they differ: the identifiers hash the configuration, and another
+values, times, gaps, gap kinds, declared step and declared span, and stops if
+they differ (the gap sources, file names that the identifiers leave out, are
+not compared): the identifiers hash the configuration, and another
 version of the preprocessing code can give another series under the same
 identifier.
 

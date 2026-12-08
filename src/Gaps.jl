@@ -165,13 +165,17 @@ extent. `declared` holds `(start, stop)` pairs or named tuples with
 `start` and `stop`, which may overlap. `cadence` and `step` are in the unit of
 `times`, `cadence` at least 1 and at least the step. The gaps are returned
 sorted, as `(start, stop)` pairs in that unit, each the half-open interval
-`[start, stop)`. Times that do not strictly increase, and a step, a span end or
-a declared interval end outside the range of the time type, are refused with an
-`ArgumentError`.
+`[start, stop)`. `Bool` times, times that do not strictly increase, a spacing
+of consecutive times that is not a multiple of a declared `step`, and a step, a
+span end or a declared interval end that is not an integer or lies outside the
+range of the time type, are refused with an `ArgumentError`; `step`, `span` and
+`declared` are validated also when `times` is empty.
 """
 function detect_gaps(times::AbstractVector{Tt}, cadence::Integer; declared = (),
         step::Union{Nothing, Integer} = nothing,
         span::Union{Nothing, Tuple{Integer, Integer}} = nothing) where {Tt <: Integer}
+    Tt === Bool &&
+        throw(ArgumentError("times must be integers other than Bool, got Bool times"))
     cadence >= 1 || throw(ArgumentError("cadence must be at least 1, got $cadence"))
     Δ = one(Tt)
     if step !== nothing
@@ -182,6 +186,10 @@ function detect_gaps(times::AbstractVector{Tt}, cadence::Integer; declared = (),
         ))
         Δ = checked_step(Tt, step)
     end
+    # the declarations are validated before the times, also for an empty time vector
+    span_t = span === nothing ? nothing :
+             checked_interval(Tt, "the observation span", span[1], span[2])
+    cover = declared_union(Tt, declared)
     gaps = Tuple{Tt, Tt}[]
     isempty(times) && return gaps
     for k in 2:length(times)
@@ -189,29 +197,33 @@ function detect_gaps(times::AbstractVector{Tt}, cadence::Integer; declared = (),
             "times must be strictly increasing; violated at index $k " *
             "(t[$(k - 1)] = $(times[k - 1]), t[$k] = $(times[k]))",
         ))
+        # in the widened type, so that the spacing cannot wrap
+        step === nothing || rem(widen(times[k]) - times[k - 1], Δ) == 0 ||
+            throw(ArgumentError(
+                "the spacing between t[$(k - 1)] = $(times[k - 1]) and t[$k] = " *
+                "$(times[k]) is not a multiple of the sampling step $step",
+            ))
     end
     t1, tN = first(times), last(times)
-    if span !== nothing
-        checked_interval(Tt, "the observation span", span[1], span[2])
-        (span[1] <= t1 && span[2] > tN) || throw(ArgumentError(
-            "the observation span [$(span[1]), $(span[2])) does not hold the observations [$t1, $tN]",
+    if span_t !== nothing
+        (span_t[1] <= t1 && span_t[2] > tN) || throw(ArgumentError(
+            "the observation span [$(span_t[1]), $(span_t[2])) does not hold the observations [$t1, $tN]",
         ))
     end
     # Δ(|U| + 1) > cadence ⟺ |U| ≥ fld(cadence, Δ), for positive integers
     needed = fld(cadence, Δ)
-    cover = declared_union(Tt, declared)
     pieces = Tuple{Tt, Tt}[]
     j = 1
-    span === nothing ||
-        (j = detect_in_region!(gaps, pieces, Tt(span[1]), t1, cover, j, t1, Δ, needed))
+    span_t === nothing ||
+        (j = detect_in_region!(gaps, pieces, span_t[1], t1, cover, j, t1, Δ, needed))
     for k in 2:length(times)
         # times[k - 1] < times[k], so times[k - 1] + 1 cannot wrap; the width of the
         # region may exceed typemax(Tt) and is counted in the widened type
         j = detect_in_region!(gaps, pieces, times[k - 1] + one(Tt), times[k], cover, j,
             t1, Δ, needed)
     end
-    span === nothing ||
-        detect_in_region!(gaps, pieces, tN + one(Tt), Tt(span[2]), cover, j, t1, Δ, needed)
+    span_t === nothing ||
+        detect_in_region!(gaps, pieces, tN + one(Tt), span_t[2], cover, j, t1, Δ, needed)
     return gaps
 end
 
@@ -241,8 +253,8 @@ function join_kinds(a::AbstractString, b::AbstractString)
     return join(sort!(parts; by = rank), '+')
 end
 
-"sorted distinct non-empty `;`-separated parts of the sources, joined by `;`"
-function join_sources(a::AbstractString, b::AbstractString = "")
+"sorted distinct non-empty `;`-separated parts of the two sources, joined by `;`"
+function join_sources(a::AbstractString, b::AbstractString)
     parts = filter!(!isempty, String.(vcat(split(a, ';'), split(b, ';'))))
     return join(sort!(unique!(parts)), ';')
 end
@@ -262,9 +274,11 @@ declared entries can merge. Detected entries (gaps inferred from the silence of
 the record) that overlap or touch one another are merged, their sources joined.
 A detected entry is then cut around the declared entries it overlaps: its
 remaining non-empty parts stay detected entries with its source, and no
-declared entry changes its start or stop. The source of every returned entry is
-the sorted list of the distinct non-empty `;`-separated parts of its source
-joined by `;` (`"q;p;q"` gives `"p;q"`), empty when there are none. A merge only
+declared entry changes its start or stop. An entry that merges with nothing
+keeps its source as given. The source of two merged entries is the sorted list
+of the distinct non-empty `;`-separated parts of both sources joined by `;`
+(`"q;p"` and `"q"` give `"p;q"`), empty when there are none; a source label
+should therefore not contain `;`. A merge only
 widens an entry and enlarges its set of kinds, so it never prevents another:
 the result is the same for every order of the entries and for every split of
 the declared entries into successive calls
@@ -272,8 +286,6 @@ the declared entries into successive calls
 entries `b`), and it does not change when merged again.
 """
 function merge_gaps(entries::AbstractVector{GapEntry{Tt}}) where {Tt}
-    entries = GapEntry{Tt}[(start = e.start, stop = e.stop, kind = e.kind,
-                               source = join_sources(e.source)) for e in entries]
     detected = sort!(filter(e -> e.kind == "detected", entries); by = e -> (
         e.start, e.stop, e.source))
     merged = filter(e -> e.kind != "detected", entries)
@@ -342,9 +354,12 @@ end
 """
 Declared gap entries of the time type `Tt` from `intervals`: `(start, stop)`
 pairs, which take `kind` and `source`, or named tuples `(start, stop, kind,
-source)`. A kind outside [`GAP_KINDS`](@ref), a kind of which `"detected"` is
-one of the `+`-joined parts, an interval reaching outside the range of `Tt` or
-an empty interval is refused with an `ArgumentError`.
+source)`. A declaration may carry every kind but `"detected"`: one of
+[`GAP_KINDS`](@ref) other than `"detected"`, or `"unknown"`, alone or several
+joined by `+` in canonical form (distinct parts in the order `session`, `gap`,
+`hole`, `declared`, `unknown`). Any other kind, an interval end that is not an
+integer or reaches outside the range of `Tt`, and an empty interval are refused
+with an `ArgumentError`.
 """
 function declared_entries(::Type{Tt}, intervals; kind::AbstractString = "declared",
         source::AbstractString = "") where {Tt}
@@ -382,11 +397,12 @@ Copy of the series with `intervals` `[start, stop)` merged into its gap list
 (declared gaps from schedules, session boundaries, producer gap tables or
 quality logs). `intervals` holds `(start, stop)` pairs in the time unit of `s`,
 which take `kind` and `source`, or named tuples `(start, stop, kind, source)`.
-Kinds are those of [`GAP_KINDS`](@ref) other than `"detected"`, alone or joined
-by `+`. An interval may lie anywhere in the observation span of `s`; one
-containing an observation or reaching outside the span is rejected, one reaching
-outside the range of the time type with an `ArgumentError` before it is
-converted. Intervals are merged as
+Kinds are those of [`GAP_KINDS`](@ref) other than `"detected"`, and
+`"unknown"`, alone or joined by `+` in canonical form (see `declared_entries`).
+An interval may lie anywhere in the observation span of `s`; one
+containing an observation or reaching outside the span is rejected, one with an
+end that is not an integer or reaches outside the range of the time type with an
+`ArgumentError` before it is converted. Intervals are merged as
 described in [`merge_gaps`](@ref): a declared interval keeps its extent, and a
 detected gap it overlaps is cut around it, the parts that hide no instant of
 the sampling lattice being dropped. The cadence is not applied again, since the
@@ -546,6 +562,34 @@ function stretches(s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
 end
 
 """
+Last observable instant of `s`, `last(stretches(s)).last`, without the list of
+stretches: `last(s.times)` when no span is declared, the last observation then
+ending the span; otherwise the last lattice instant of the span, moved back to
+the lattice instant before every gap that hides it, the gaps being walked from
+the end. A gap that hides no lattice instant is skipped. The instant is never
+before `t_N`, which no gap hides, so that no difference wraps. ``O(G)`` for
+``G`` gaps.
+"""
+function last_observable_instant(s::QuantizedSeries{Tv, Tt}) where {Tv, Tt}
+    s.span === nothing && return last(s.times)
+    t1 = first(s.times)
+    Δ = bound_step(s)
+    _, hi = span_instants(s)
+    o = last_lattice_instant(hi, t1, Δ)
+    for g in reverse(eachindex(s.gaps))
+        a, b = s.gaps[g]
+        p = first_hidden_instant(a, b, t1, Δ)
+        p === nothing && continue
+        p > o && continue                       # the gap lies after o
+        # b > a, so b - 1 cannot wrap
+        last_lattice_instant(b - one(Tt), t1, Δ) < o && return o   # o follows the gap
+        # the gap hides o and starts after t_N: p - Δ >= t_N
+        o = p - Δ
+    end
+    return o
+end
+
+"""
 Horizon of every index of `s`, index ``N`` included: ``C_n = e(n) - t_n``, with
 ``e(n)`` the last instant of the stretch of observed time that holds ``t_n``
 (see `stretches`). A wait from ``t_n`` of at most ``C_n`` is observable;
@@ -583,7 +627,7 @@ directly after ``t_N`` reaches the end of the span. Returns `1:N` or
 """
 function candidate_indices(s::QuantizedSeries)
     N = length(s)
-    return last(stretches(s)).last > last(s.times) ? (1:N) : (1:(N - 1))
+    return last_observable_instant(s) > last(s.times) ? (1:N) : (1:(N - 1))
 end
 
 """
@@ -760,9 +804,10 @@ of the two on one record. A span that ends at the last event, gaps detected
 from the silence of an event-driven record and pruning that keeps the slot
 break (b); a law of the wait that follows a schedule of gaps breaks (c). In
 `:elapsed` mode the count states where a wait of ``k`` can be recorded, and no
-more. On a record without gaps, under (b) for the span and (c), the two modes
-coincide and the identity holds with this count; on a gapped record the
-`:elapsed` count at ``k`` is not ``w(k)\\,p(k)``: a passage hidden in a loss
+more. On a record without gaps, under (a), (b) for the span and (c), the two
+modes coincide and the identity holds with this count; on a record with gaps
+between its observations the expected `:elapsed` count at ``k`` is in general
+not ``\\mathrm{E}[w(k)]\\,p(k)``: a passage hidden in a loss
 lengthens the recorded wait, and a closure adds its length to the waits that
 cross it, whose law then depends on the distance of the start to the closure.
 `k < 1` or another `mode` is refused with an `ArgumentError`.
@@ -828,13 +873,17 @@ Counts of the classes `class` of the indices of `s` over its candidate indices
 instant follows the last observation), as the named tuple
 `(n_candidates, n_exact, n_gap_crossing, n_right_censored)` with
 `n_candidates = length(candidate_indices(s))`. A `class` of another length than
-`s` is refused with a `DimensionMismatch`.
+`s` is refused with a `DimensionMismatch`; a class code at a candidate index
+other than `CLASS_EXACT`, `CLASS_GAP_CROSSING` and `CLASS_RIGHT_CENSORED`, and
+a class of index `N` other than `CLASS_RIGHT_CENSORED`, with an `ArgumentError`
+naming the index and the code.
 """
 function class_totals(class::AbstractVector{UInt8}, s::QuantizedSeries)
     length(class) == length(s) || throw(DimensionMismatch(
         "$(length(class)) classes for $(length(s)) observations",
     ))
     candidates = candidate_indices(s)
+    check_class_codes(class, candidates, length(s))
     n_exact = n_gap = n_cens = 0
     @inbounds for n in candidates
         c = class[n]
@@ -844,6 +893,30 @@ function class_totals(class::AbstractVector{UInt8}, s::QuantizedSeries)
     end
     return (n_candidates = length(candidates), n_exact = n_exact, n_gap_crossing = n_gap,
         n_right_censored = n_cens)
+end
+
+"""
+Refuse, with an `ArgumentError` naming the index and the code, a class code at
+one of the `candidates` other than `CLASS_EXACT`, `CLASS_GAP_CROSSING` and
+`CLASS_RIGHT_CENSORED`, and a class of index `N` other than
+`CLASS_RIGHT_CENSORED`, whether or not `N` is a candidate: index `N` has no
+wait.
+"""
+function check_class_codes(class::AbstractVector{UInt8}, candidates, N::Integer)
+    for n in candidates
+        c = class[n]
+        (c == CLASS_EXACT || c == CLASS_GAP_CROSSING || c == CLASS_RIGHT_CENSORED) ||
+            throw(ArgumentError(
+                "class code $(Int(c)) at index $n is not one of $(Int(CLASS_EXACT)) " *
+                "(exact), $(Int(CLASS_GAP_CROSSING)) (gap-crossing) and " *
+                "$(Int(CLASS_RIGHT_CENSORED)) (right-censored)",
+            ))
+    end
+    class[N] == CLASS_RIGHT_CENSORED || throw(ArgumentError(
+        "class code $(Int(class[N])) at index $N is not $(Int(CLASS_RIGHT_CENSORED)) " *
+        "(right-censored): index $N has no wait",
+    ))
+    return nothing
 end
 
 """

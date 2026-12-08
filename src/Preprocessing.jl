@@ -969,27 +969,28 @@ Observation span declared in the gap file at `path`: the top-level
 `span = [start, stop]`, the half-open interval `[start, stop)` of the time axis
 over which the source was observed, in the time unit of the series, as a
 `(start, stop)` tuple; `nothing` when the file declares none. Anything but two
-integers with `start < stop` is refused with an `ArgumentError`.
+integers within `Int64` with `start < stop` is refused with an `ArgumentError`.
 """
 function read_gap_span(path::AbstractString)
     table = read_toml(path)
     haskey(table, "span") || return nothing
     span = table["span"]
     (span isa AbstractVector && length(span) == 2 &&
-     all(x -> x isa Integer && !(x isa Bool), span) && span[1] < span[2]) ||
+     all(is_gap_file_integer, span) && span[1] < span[2]) ||
         throw(ArgumentError(
-            "$path: span must be [start, stop], two integers with start < stop; got $(repr(span))",
+            "$path: span must be [start, stop], two integers within Int64 with start < stop; got $(repr(span))",
         ))
     return (Int64(span[1]), Int64(span[2]))
 end
 
 """
-Number of rows of `rs` without a value that lie in the observation span (the
-declared `span`, else from the first to the last observation at `times`), in
-none of the `declared` gaps and, when a sampling `step` is declared, on the
-lattice `t_1 + step·ℤ` of the first observation `t_1`: the samples a record
-taken as complete outside its declared gaps is known to lack. A row off the
-declared lattice is not counted.
+Numbers of rows of `rs` without a value that lie in the observation span (the
+declared `span`, else from the first to the last observation at `times`) and in
+none of the `declared` gaps, as `(on_lattice, off_lattice)`. `on_lattice`
+counts those on the lattice `t_1 + step·ℤ` of the first observation `t_1` (every
+one when no sampling `step` is declared): the samples a record taken as
+complete outside its declared gaps is known to lack. `off_lattice` counts those
+off the lattice of a declared step, which are no samples of it.
 """
 function undeclared_missing_rows(rs::RawSeries, observed::AbstractVector{Int},
         times::AbstractVector{Int64}, declared::AbstractVector, span,
@@ -997,17 +998,21 @@ function undeclared_missing_rows(rs::RawSeries, observed::AbstractVector{Int},
     t1 = first(times)
     offset = first(observed) - 1                     # sample-index axis: first observation at 1
     row_times = rs.times
-    count = 0
+    on_lattice = off_lattice = 0
     for (i, v) in enumerate(rs.values)
         ismissing(v) || continue
         t = row_times === nothing ? Int64(i - offset) : row_times[i]
         (span === nothing ? first(times) <= t <= last(times) : span[1] <= t < span[2]) ||
             continue
+        any(g -> g.start <= t < g.stop, declared) && continue
         # in Int128, so that the difference cannot wrap
-        step === nothing || rem(Int128(t) - t1, step) == 0 || continue
-        any(g -> g.start <= t < g.stop, declared) || (count += 1)
+        if step === nothing || rem(Int128(t) - t1, step) == 0
+            on_lattice += 1
+        else
+            off_lattice += 1
+        end
     end
-    return count
+    return (on_lattice = on_lattice, off_lattice = off_lattice)
 end
 
 """
@@ -1036,7 +1041,9 @@ the sampling `step` within the observation `span`
 nothing is detected: the record is then taken as complete outside the declared
 gaps, and rows without a value that lie in the observation span outside them
 (on the lattice of the step, when one is declared) are reported with a warning,
-the waits across them counting as exact; with a declared step the number of
+the waits across them counting as exact; with a declared step, such rows off
+its lattice are reported with a second warning, being no samples of it on the
+elapsed axis while they keep a row slot on the index axis, and the number of
 lattice instants outside the declared gaps that hold no observation and no row
 is logged as well, when it is not zero. `cadence` defaults to the
 step when one is declared, else to 1. `step` and `span` declare the sampling step and the observation span of
@@ -1085,10 +1092,12 @@ function quantized_series(rs::RawSeries, digits::Integer; detect::Symbol = :cade
     merged_declared = merge_gaps(new)   # merged among themselves
     unexplained = 0   # rows without a value outside the declared gaps, under detect = :none
     if cadence_used === nothing
-        unexplained = undeclared_missing_rows(
+        unexplained, off_lattice = undeclared_missing_rows(
             rs, observed, t, merged_declared, span64, step64)
         unexplained == 0 ||
             @warn "detect = :none takes the record as complete outside the declared gaps, yet rows without a value lie outside them; the waits across them count as exact" rows=unexplained
+        off_lattice == 0 ||
+            @warn "detect = :none with a declared sampling step: rows without a value lie off the declared sampling lattice; they are no samples of it on the elapsed axis and keep a row slot on the index axis" rows=off_lattice
     end
     detected = cadence_used === nothing ? Tuple{Int64, Int64}[] :
                detect_gaps(t, cadence_used; declared = merged_declared, step = step64,

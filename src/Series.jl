@@ -198,32 +198,65 @@ struct QuantizedSeries{Tv <: Integer, Tt <: Integer}
     end
 end
 
-"a gap kind is one of `GAP_KINDS` or `unknown`, or several of them joined by `+`"
+"""
+A gap kind is one of `GAP_KINDS` or `unknown`, or several of them joined by `+`
+in canonical form: distinct parts, none of them `detected`, in the order of
+`GAP_KINDS` reversed with `unknown` last (`session`, `gap`, `hole`, `declared`,
+`unknown`), the form the merge of declarations writes. Any other kind is
+refused with an `ArgumentError`, which gives the canonical form when there is
+one (`"hole+session"` → `"session+hole"`).
+"""
 function check_gap_kind(kind::AbstractString)
-    all(p -> p in GAP_KINDS || p == "unknown", split(kind, '+')) || throw(ArgumentError(
+    parts = split(kind, '+')
+    all(p -> p in GAP_KINDS || p == "unknown", parts) || throw(ArgumentError(
         "gap kind $(repr(kind)) is not one of $(join(GAP_KINDS, ", ")), unknown (or several joined by +)",
+    ))
+    length(parts) == 1 && return kind
+    order = join((p for p in reverse(GAP_KINDS) if p != "detected"), ", ") * ", unknown"
+    "detected" in parts && throw(ArgumentError(
+        "gap kind $(repr(kind)) joins \"detected\"; a joined kind holds distinct parts " *
+        "other than detected, in the order $order",
+    ))
+    rank(p) = something(findfirst(==(p), reverse(GAP_KINDS)), length(GAP_KINDS) + 1)
+    canonical = sort!(unique(parts); by = rank)
+    parts == canonical || throw(ArgumentError(
+        "gap kind $(repr(kind)) is not canonical: a joined kind holds distinct parts in " *
+        "the order $order; its canonical form is $(repr(join(canonical, '+')))",
     ))
     return kind
 end
 
 """
-Sampling step `step` converted to the time type `Tt`; a step outside the range
-of `Tt` is refused with an `ArgumentError` before the conversion, as below 1 or
-as beyond `typemax(Tt)`. A step below 1 that fits `Tt` is left to the checks of
-the caller.
+Sampling step `step` converted to the time type `Tt`. A step that is not an
+integer, or is a `Bool`, is refused with an `ArgumentError`. On a time type of
+finite range (`Bool` and the fixed-width integer types) a step outside the
+range of `Tt` is refused with an `ArgumentError` before the conversion, as below
+1 or as beyond `typemax(Tt)`; on any other (`BigInt`) it is converted directly.
+A step below 1 that fits `Tt` is left to the checks of the caller.
 """
-function checked_step(::Type{Tt}, step::Integer) where {Tt}
+function checked_step(::Type{Tt}, step) where {Tt}
+    (step isa Integer && !(step isa Bool)) ||
+        throw(ArgumentError("the sampling step must be an integer, got $(repr(step))"))
+    Tt <: Union{Bool, Base.BitInteger} || return Tt(step)
     typemin(Tt) <= step <= typemax(Tt) && return Tt(step)
     step >= 1 || throw(ArgumentError("the sampling step must be at least 1, got $step"))
     throw(ArgumentError("the sampling step $step exceeds typemax($Tt) = $(typemax(Tt))"))
 end
 
 """
-Interval `(a, b)` converted to the time type `Tt`; an end outside the range of
-`Tt` is refused with an `ArgumentError` that names the interval as `what`,
-before the conversion.
+Interval `(a, b)` converted to the time type `Tt`. An end that is not an
+integer, or is a `Bool`, is refused with an `ArgumentError` that names the
+interval as `what`. On a time type of finite range (`Bool` and the fixed-width
+integer types) an end outside the range of `Tt` is refused in the same way,
+before the conversion; on any other (`BigInt`) the ends are converted directly.
 """
 function checked_interval(::Type{Tt}, what::AbstractString, a, b) where {Tt}
+    for x in (a, b)
+        (x isa Integer && !(x isa Bool)) || throw(ArgumentError(
+            "$what [$a, $b) has the end $(repr(x)), which is not an integer",
+        ))
+    end
+    Tt <: Union{Bool, Base.BitInteger} || return (Tt(a), Tt(b))
     (typemin(Tt) <= a <= typemax(Tt) && typemin(Tt) <= b <= typemax(Tt)) ||
         throw(ArgumentError(
             "$what [$a, $b) reaches outside the range [$(typemin(Tt)), $(typemax(Tt))] " *
@@ -259,8 +292,9 @@ default to `"declared"` and their sources to empty; every gap lies inside the
 observation span. `time_unit` defaults to `:sample`. `step` declares the
 sampling step and `span` the observation span `(start, stop)`, both in the time
 unit of `times` (see [`QuantizedSeries`](@ref)); `nothing` declares neither.
-A step or a span end outside the range of the time type is refused with an
-`ArgumentError` before it is converted.
+A step or a span end that is a `Bool`, or lies outside the range of a
+fixed-width time type, is refused with an `ArgumentError` before it is
+converted.
 """
 function QuantizedSeries(
         values::AbstractVector{Tv}, times::AbstractVector{Tt}, digits::Integer;
@@ -292,8 +326,9 @@ missing samples inside the record become gaps (`cadence = 1`, or the declared
 `cadence` is given, and with a declared step, which states a sampled source,
 the cadence defaults to it. `step` and `span` declare the sampling step and the observation span (see
 [`QuantizedSeries`](@ref)); detection measures the silences of the span on the
-lattice of the step ([`detect_gaps`](@ref)); a step or a span end outside the
-range of `Int64`, the time type, is refused with an `ArgumentError`. Detected gaps have the kind
+lattice of the step ([`detect_gaps`](@ref)); a step or a span end that is a
+`Bool` or lies outside the range of `Int64`, the time type, and an observed time
+outside `Int64`, are refused with an `ArgumentError`. Detected gaps have the kind
 `"detected"` and the base name of the record's source as their source. Values
 are quantised with [`quantize`](@ref) and narrowed to `Int32` when possible
 (`narrow`).
@@ -314,7 +349,13 @@ function QuantizedSeries(x::AbstractVector{<:Union{Missing, Real}}, digits::Inte
     else
         length(times) == length(x) ||
             throw(DimensionMismatch("times ($(length(times))) and values ($(length(x))) differ in length"))
-        t = Vector{Int64}(times[observed])
+        t_observed = times[observed]
+        for x_t in t_observed
+            typemin(Int64) <= x_t <= typemax(Int64) || throw(ArgumentError(
+                "the time $x_t lies outside Int64, the time type of the series",
+            ))
+        end
+        t = Vector{Int64}(t_observed)
     end
     q64 = quantize(collect(skipmissing(x)), digits)
     q = narrow ? narrow_integer(q64) : q64

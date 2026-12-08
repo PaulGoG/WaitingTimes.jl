@@ -284,6 +284,8 @@ WaitingTimes.jl/
 │   ├── structure_tests.jl        # gap kinds, record structure, time axes, partitions, round trip
 │   ├── contract_tests.jl         # schema-2 read, dense files, limit guards, reference kernels, declared gaps and their extent
 │   ├── observation_tests.jl      # declared step and span: reference cases, brute force on the lattice, admissible starts
+│   ├── boundary_tests.jl         # full width of the time types, arguments and kinds refused by name
+│   ├── record_tests.jl           # stored series against a session, metadata on load, gap files, declarations
 │   ├── device/                   # opt-in oneAPI tests on an Intel GPU (own environment)
 │   └── fixtures/                 # EUR-USD and Trieste (1927–1928) inputs with outputs of the 2024 generator; README.md
 │       ├── schema2/              # hand-written schema-2 collection

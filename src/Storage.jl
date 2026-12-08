@@ -175,9 +175,13 @@ $(TYPEDSIGNATURES)
 Gap list of a table written by [`write_gap_file`](@ref), as named tuples
 `(start, stop, kind, source)`; tables of collections written before the kinds
 were recorded (columns `start, stop` only) read back with kind `"unknown"`.
+`kind` and `source` are read as text whatever they hold (`"2024"`, `"true"`),
+`start` and `stop` as integers.
 """
 function read_gap_file(path::AbstractString)
-    table = read_table(path)
+    # free text is not inferred; the columns may be absent in older tables
+    table = CSV.read(path, DataFrame; types = Dict(:kind => String, :source => String),
+        validate = false, CSV_READ_TYPES...)
     n = nrow(table)
     starts = n == 0 ? Int64[] : Vector{Int64}(table.start)
     stops = n == 0 ? Int64[] : Vector{Int64}(table.stop)
@@ -417,17 +421,22 @@ end
 """
 Declared sampling step and observation span of the series of a collection, as
 the `[series]` table of its metadata `meta` (read from `meta_path`) states
-them: `(step, span)`, each `nothing` when not declared. A collection of schema 6
-or later must carry `sampling_step_declared` and `span_declared`, each a
-`Bool`, `span`, two integers with `span[1] < span[2]`, and, where the step is
-declared, a `sampling_step` that is an integer of at least 1; a missing key,
-another type or another length is refused with an `ArgumentError` naming
+them: `(step, span)`, each `nothing` when not declared. Metadata without a
+`[series]` table are refused with an `ArgumentError` naming `meta_path`. A
+collection of schema 6 or later must carry `sampling_step_declared` and
+`span_declared`, each a `Bool`, `span`, two integers within `Int64` with
+`span[1] < span[2]`, and, where the step is declared, a `sampling_step` that is
+an integer of at least 1 within `Int64`; a missing key, another type, another
+length or a value outside `Int64` is refused with an `ArgumentError` naming
 `meta_path`, the key and the value. A collection of an earlier schema declares
 neither, whatever keys its `[series]` carries.
 """
 function series_declarations(meta::AbstractDict, meta_path::AbstractString)
+    get(meta, "series", nothing) isa AbstractDict ||
+        throw(ArgumentError("$meta_path has no [series] table"))
     schema_version(String(get(meta, "schema", ""))) >= 6 || return (nothing, nothing)
     series = meta["series"]
+    is_int64(x) = x isa Integer && !(x isa Bool) && typemin(Int64) <= x <= typemax(Int64)
     for key in ("sampling_step_declared", "span_declared", "span")
         haskey(series, key) ||
             throw(ArgumentError("$meta_path: [series] lacks $key"))
@@ -438,17 +447,17 @@ function series_declarations(meta::AbstractDict, meta_path::AbstractString)
         ))
     end
     span = series["span"]
-    (span isa AbstractVector && length(span) == 2 &&
-     all(x -> x isa Integer && !(x isa Bool), span) && span[1] < span[2]) ||
+    (span isa AbstractVector && length(span) == 2 && all(is_int64, span) &&
+     span[1] < span[2]) ||
         throw(ArgumentError(
-            "$meta_path: [series] span must be [start, stop], two integers with start < stop; got $(repr(span))",
+            "$meta_path: [series] span must be [start, stop], two integers within Int64 with start < stop; got $(repr(span))",
         ))
     step = nothing
     if series["sampling_step_declared"]
         value = get(series, "sampling_step", nothing)
-        (value isa Integer && !(value isa Bool) && value >= 1) || throw(ArgumentError(
-            "$meta_path: [series] sampling_step must be an integer of at least 1 where " *
-            "sampling_step_declared is true, got $(repr(value))",
+        (is_int64(value) && value >= 1) || throw(ArgumentError(
+            "$meta_path: [series] sampling_step must be an integer of at least 1 within " *
+            "Int64 where sampling_step_declared is true, got $(repr(value))",
         ))
         step = Int64(value)
     end
@@ -467,9 +476,10 @@ structure, and one of schema 6 or later its declarations: `sampling_step_declare
 `span_declared`, each a `Bool`, and `span`, two integers with
 `span[1] < span[2]`. Collections of schema 2 are read with time axis
 `:elapsed`. Returns a [`Collection`](@ref). Throws an `ArgumentError` when
-`metadata.toml` is absent, the schema is not one of these, a required
-`[series]` key is missing or of another type or length, or the time axis is
-neither `elapsed` nor `index`.
+`metadata.toml` is absent or has no `[series]` table, the schema is not one of
+these, a required `[series]` key is missing or of another type or length, a
+declared span or step lies outside `Int64`, or the time axis is neither
+`elapsed` nor `index`.
 """
 function load_collection(dir::AbstractString)
     meta_path = joinpath(dir, "metadata.toml")
@@ -479,6 +489,8 @@ function load_collection(dir::AbstractString)
     schema in READABLE_SCHEMAS || throw(ArgumentError(
         "$meta_path has provenance schema $(repr(schema)); this version reads $(join(READABLE_SCHEMAS, ", "))",
     ))
+    get(meta, "series", nothing) isa AbstractDict ||
+        throw(ArgumentError("$meta_path has no [series] table"))
     series = meta["series"]
     if schema != "waitingtimes-provenance/2"
         missing_keys = filter(k -> !haskey(series, k), SERIES_KEYS)

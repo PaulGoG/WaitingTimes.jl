@@ -741,15 +741,19 @@ $(TYPEDSIGNATURES)
 
 Refuse to extend the collection in `dir`, whose metadata `meta` have been read,
 when the series `s` prepared in this session differs from the one stored there
-in values, times, gap intervals, gap kinds, gap sources, declared sampling step
-or declared observation span. The stored series is read as the collection
+in values, times, gap intervals, gap kinds, declared sampling step or declared
+observation span. The stored series is read as the collection
 states it, with the declared step and span of the `[series]` table of `meta`
 ([`load_series`](@ref WaitingTimes.Storage.load_series) restores the same), and
 the message names what differs.
 The identifiers hash the configuration, not the series: a change of the
 preprocessing code between two sessions can give another series under the same
 identifier, and its
-distributions must not join those already written. Throws `ArgumentError`.
+distributions must not join those already written. Gap sources are not
+compared: they are file names (the base name of the input for detected gaps, of
+the gap file for declared ones unless it sets `source`), which the identifiers
+leave out, so that a renamed copy with the same bytes extends the collection,
+whose stored sources stay. Throws `ArgumentError`.
 """
 function check_stored_series(dir::AbstractString, s::QuantizedSeries, meta::AbstractDict)
     # the stored gaps lie inside the stored span, on the stored step
@@ -760,7 +764,6 @@ function check_stored_series(dir::AbstractString, s::QuantizedSeries, meta::Abst
     stored.times == s.times || push!(differing, "times")
     stored.gaps == s.gaps || push!(differing, "gap intervals")
     stored.gap_kinds == s.gap_kinds || push!(differing, "gap kinds")
-    stored.gap_sources == s.gap_sources || push!(differing, "gap sources")
     stored.step == s.step || push!(differing, "declared step")
     stored.span == s.span || push!(differing, "declared span")
     isempty(differing) || throw(ArgumentError(

@@ -123,13 +123,15 @@ one configuration gives different files in three cases. On a record with
 observable time after its last observation, index ``N`` is a candidate:
 `n_candidates`, `n_right_censored`, both censoring histograms and the
 admissible starts count it, and the dense files give it `lower` ``= C_N`` and
-the sentinel `upper`. With declared gaps and a cadence above the step,
-detection judges the two sides of a declared interval between two
-observations apart, and the detected gaps, with the segments, classes, bounds
+the sentinel `upper`. With declared gaps and a cadence of at least twice the
+step of the lattice, detection judges the two sides of a declared interval
+apart, between two observations or beside an end of the span, and the detected
+gaps, with the segments, classes, bounds
 and histograms that follow from them, can differ; the detected gaps of schema 7
 are a subset of those of schema 6. Declared gaps that touch and share a kind
 only through a joined kind (`session+hole` beside `hole`) now merge, and the
-source of a merged gap is the sorted list of the distinct sources of its parts.
+source of a merged gap is the sorted list of the distinct sources of its parts,
+where schema 6 listed them in the order of the merge.
 Between schemas 5 and 6 the waiting times, the classes, the distributions with
 their class columns and, without a `span` key, the `:elapsed` censoring
 histograms of one configuration are the same. With detected gaps alone

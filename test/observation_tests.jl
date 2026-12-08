@@ -418,6 +418,37 @@
                 end
                 close!()
             end
+            # the rule of 0.9.0, which added the uncovered instants of a whole region
+            # between two anchors: its unobservable set holds that of the silences
+            summed = Set(x for x in lattice if covered(x))
+            anchors = [a - 1; times; b]
+            if cadence !== nothing
+                for i in 1:(length(anchors) - 1)
+                    free = [x
+                            for x in lattice
+                            if anchors[i] < x < anchors[i + 1] && !covered(x)]
+                    Δb * (length(free) + 1) > cadence && union!(summed, free)
+                end
+            end
+            # detected gaps: the maximal runs of time units of a region outside the
+            # declared intervals that hold an unobserved instant of a silence
+            detected = Tuple{Int, Int}[]
+            flagged = Set(x for x in unobservable if !covered(x))
+            for i in 1:(length(anchors) - 1)
+                x, hi = anchors[i] + 1, anchors[i + 1]
+                while x < hi
+                    if covered(x)
+                        x += 1
+                        continue
+                    end
+                    y = x
+                    while y + 1 < hi && !covered(y + 1)
+                        y += 1
+                    end
+                    any(in(flagged), x:y) && push!(detected, (x, y + 1))
+                    x = y + 1
+                end
+            end
             O = [x for x in lattice if !(x in unobservable)]
             inO = Set(O)
             # index N is a candidate when an observable instant follows it
@@ -454,7 +485,10 @@
                     push!(runs, (x, x + 1, 1, Int(x in times)))
                 end
             end
-            return (; O, nc, τ, class, lower, upper, exact = tally(exact_cut),
+            O_summed = [x for x in lattice if !(x in summed)]
+            hiding = any(covered, lattice)
+            return (; O, O_summed, hiding, detected, nc, τ, class, lower, upper,
+                exact = tally(exact_cut),
                 elapsed = tally(elapsed_cut),
                 exact_hist = hist([C[n] for n in 1:nc if class[n] != E]),
                 elapsed_hist = hist([maximum(O) - times[n]
@@ -516,7 +550,15 @@
                 d.n_candidates == nc ==
                 sum(d.counts) + sum(last(WT.censoring_counts(class, s, mode)))
             end
-            return O == ref.O && declared_units == kept_units && partition &&
+            # the detected gaps are a subset of those of the region-sum rule, and the
+            # two rules agree where no declared interval hides a lattice instant and
+            # where the cadence does not exceed the step
+            rules = issubset(ref.O_summed, ref.O) &&
+                    (ref.hiding && c.cadence !== nothing && fld(c.cadence, c.Δb) > 1 ||
+                     ref.O_summed == ref.O)
+            return O == ref.O && declared_units == kept_units && partition && rules &&
+                   detected == ref.detected &&
+                   WT.last_observable_instant(s) == maximum(ref.O) &&
                    candidate_indices(s) == 1:nc &&
                    (c.cadence === nothing || detect_gaps(s, c.cadence) == detected) &&
                    (nc == N || (τ[N], class[N], lower[N], upper[N]) == (0, R, 0, 0)) &&
@@ -544,6 +586,11 @@
         @test count(
             c -> c.cadence !== nothing && fld(c.cadence, c.Δb) > 1 &&
                  !isempty(c.declared), cases) > 600
+        @test count(
+            c -> c.cadence !== nothing && any(
+                g -> WT.first_hidden_instant(
+                    g.start, g.stop, c.times[1], c.Δb) === nothing, c.declared),
+            cases) > 100
         failing = findfirst(!agrees, cases)
         failing === nothing || @info "first disagreeing case" cases[failing]
         @test failing === nothing
@@ -567,7 +614,7 @@
                 gap_kinds = String[e.kind for e in entries],
                 gap_sources = String[e.source for e in entries], step, span)
         end
-        function agrees_on(c, ::Type{T}, shift) where {T}
+        function agrees_on(c, ::Type{T}, shift; table = true) where {T}
             s = assembled(c, T, shift)
             declared = [entry(g.start + shift, g.stop + shift, g.kind) for g in c.declared]
             ref = brute(c.times .+ shift, c.values, c.d, c.Δb, (c.a + shift, c.b + shift),
@@ -590,8 +637,9 @@
                    widened(histogram(class, s, :elapsed)) == ref.elapsed_hist &&
                    admissible_starts(s, ks; mode = :exact) == ref.w_exact &&
                    admissible_starts(s, ks; mode = :elapsed) == ref.w_elapsed &&
-                   [(Int(r.start), Int(r.stop), r.positions, r.length)
-                    for r in WT.segment_table(s)] == ref.runs
+                   (!table ||
+                    [(Int(r.start), Int(r.stop), r.positions, r.length)
+                     for r in WT.segment_table(s)] == ref.runs)
         end
         for T in (Int8, UInt8, Int16, UInt32)
             # the lowest instant at typemin, or the highest at typemax - 1, where the
@@ -600,6 +648,11 @@
             high = [(typemax(T) - 1) - (c.b - 1) for c in cases[1:600]]
             @test all(agrees_on(c, T, shift) for (c, shift) in zip(cases[1:600], low))
             @test all(agrees_on(c, T, shift) for (c, shift) in zip(cases[1:600], high))
+            # the last observation at typemax itself, for the records without a declared
+            # span (the stop of a declared one would not fit), without the segment table
+            top = [(c, typemax(T) - (c.b - 1)) for c in cases[1:600] if c.span === nothing]
+            @test length(top) > 200
+            @test all(agrees_on(c, T, shift; table = false) for (c, shift) in top)
         end
 
         # declarations made on a series that already holds detected gaps: the detected
@@ -688,9 +741,15 @@
               [(0, 10, "hole+unknown", "e;f;g")]
         @test WT.check_gap_kind("hole+unknown") == "hole+unknown"
         @test_throws ArgumentError WT.check_gap_kind("hole+other")
-        # sources: sorted and distinct, whether or not the entry merges
+        # sources: an entry that merges with nothing keeps its source as given, a
+        # merged one lists the sorted distinct sources of its parts
         @test tuples(WT.merge_gaps(Entry[ent(0, 5, "hole", "q;p;q")])) ==
-              [(0, 5, "hole", "p;q")]
+              [(0, 5, "hole", "q;p;q")]
+        @test tuples(WT.merge_gaps(Entry[ent(0, 5, "session", "calendar; half days"),
+            ent(8, 9, "hole", "b;a")])) ==
+              [(0, 5, "session", "calendar; half days"), (8, 9, "hole", "b;a")]
+        @test tuples(WT.merge_gaps(Entry[ent(0, 5, "hole", "q;p;q"), ent(5, 6, "hole", "a")])) ==
+              [(0, 6, "hole", "a;p;q")]
         first_hole, closure, second_hole = ent(0, 5, "hole", "p"),
         ent(5, 10, "session", "r"),
         ent(5, 12, "hole", "q")
@@ -708,8 +767,23 @@
                             end
                             for _ in 1:rand(rng, 1:6)]
             k = rand(rng, 0:length(entries))
+            merged = WT.merge_gaps(entries)
             @test WT.merge_gaps(Entry[WT.merge_gaps(entries[1:k]); entries[(k + 1):end]]) ==
-                  WT.merge_gaps(entries)
+                  merged
+            # the rule itself: no two results can merge, and each has the kinds and the
+            # sources of the entries it holds
+            parts(e) = Set(split(e.kind, '+'))
+            @test all(1:(length(merged) - 1)) do i
+                a, b = merged[i], merged[i + 1]
+                a.stop < b.start || (a.stop == b.start && isdisjoint(parts(a), parts(b)))
+            end
+            @test all(merged) do m
+                held = [e for e in entries if m.start <= e.start && e.stop <= m.stop]
+                parts(m) == union(parts.(held)...) &&
+                    (length(held) == 1 ? m.source == only(held).source :
+                     split(m.source, ';') ==
+                     sort!(unique!(vcat((split(e.source, ';') for e in held)...))))
+            end
         end
     end
 

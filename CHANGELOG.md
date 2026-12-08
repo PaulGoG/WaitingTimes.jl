@@ -28,8 +28,8 @@ declarations (provenance schema 7). Every entry under Changed is breaking.
   event-driven record with a span fixed by a calendar hold with index `N`
   counted. Nothing changes without observable time after `t_N`: without a
   declared span, with a span that ends one unit after the last observation, and
-  on a sampled record detected at the cadence of its step, whose instants after
-  `t_N` are gaps. The online estimator declares no end of observation and keeps
+  on a sampled record with a declared step, detected at the cadence of that
+  step, whose lattice instants after `t_N` are gaps. The online estimator declares no end of observation and keeps
   `n_seen - 1` candidates. On `time_axis = "index"` the span ends with the last
   row inside the clock span, so an event-driven record with a declared end has
   `N` candidates on the elapsed axis and `N - 1` on the index axis.
@@ -40,11 +40,12 @@ declarations (provenance schema 7). Every entry under Changed is breaking.
   of the span, and is unobserved time when the spacing of its two ends,
   `step·(u + 1)` for `u` instants, exceeds the cadence. 0.9.0 added the
   uncovered instants on the two sides of a declared interval between two
-  observations; 0.10.0 judges each side alone, as 0.9.0 already judged an end
-  of the span. The two agree where no declared interval hides a lattice instant
-  between two observations, and wherever the cadence equals the step (every
-  sampled record with the default cadence); elsewhere the detected gaps of
-  0.10.0 are a subset of those of 0.9.0. On 20 000 sessions of ten time units
+  consecutive anchors, an anchor being an observation or an end of the span;
+  0.10.0 judges each side alone. The two agree where no declared interval
+  hides a lattice instant between two consecutive anchors, and wherever the
+  cadence is less than twice the step of the lattice (the default cadence in
+  particular); elsewhere the detected gaps of 0.10.0 are a subset of those of
+  0.9.0. On 20 000 sessions of ten time units
   with an arrival at each unit with probability 0.2 and continuous independent
   values, separated by declared closures, the exact survival at `δ = 0` after
   five steps is 0.615. The `:exact` Kaplan–Meier estimate from the stored
@@ -58,9 +59,10 @@ declarations (provenance schema 7). Every entry under Changed is breaking.
 - Declared entries merge when they overlap, or when they touch and have a kind
   in common, a kind being the set of its `+`-joined parts; the merged entry
   has the union of the kinds, in the order of `GAP_KINDS` reversed, and the
-  sorted distinct sources of its parts. The result no longer depends on the
-  order of the declarations, of the entries or of successive `declare_gaps`
-  calls, nor on the names of the kinds. `unknown` is kept in a joined kind
+  sorted distinct sources of its parts, joined by `;`; an entry that merges with
+  nothing keeps its source as given. The result no longer depends on the order
+  of successive `declare_gaps` calls nor on the names of the kinds; within one
+  call it never depended on the order of the entries. `unknown` is kept in a joined kind
   (`hole+unknown`). Touching entries without a common kind stay separate.
 - `class_totals(class, s)` takes the series, over whose candidate indices it
   counts; the one-argument method is removed.
@@ -78,13 +80,21 @@ declarations (provenance schema 7). Every entry under Changed is breaking.
   `positions` does not fit. `ks_distance` compares supports beyond
   `typemax(Int64)` exactly.
 - Arguments outside the time type are refused with an `ArgumentError` naming
-  them. `declare_gaps` refuses a kind of which `detected` is a part,
-  `detect_gaps` times that do not strictly increase, `classify` a negative
-  waiting time, and `censoring_counts` a class vector of another length than
-  the series.
+  them, and a declared interval whose end is not an integer likewise. A joined
+  kind must be canonical, its parts distinct, none of them `detected`, in the
+  order of the merge: a series or a declaration with another one
+  (`detected+hole`, `hole+session`) is refused. `detect_gaps` refuses times that
+  do not strictly increase or that leave the lattice of a declared step,
+  `classify` a negative waiting time or a wait from index `N`, and
+  `class_totals` and `censoring_counts` a class vector of another length than
+  the series, a class code they do not know, and a class of index `N` other
+  than right-censored.
 - A session that extends a collection compares the prepared series with the
-  stored one in values, times, gaps, gap kinds, gap sources, declared step and
-  declared span. `load_collection` validates `sampling_step_declared`,
+  stored one in values, times, gaps, gap kinds, declared step and declared
+  span; gap sources are file names, which the identifiers leave out, and are
+  not compared. The sources and kinds of `gaps.csv` are read back as text: a
+  source that reads as a number, a date or a Boolean (`"2024"`) made the stored
+  collection impossible to load or to extend. `load_collection` validates `sampling_step_declared`,
   `span_declared` and `span` of a collection of schema 6 or later. A gap file is
   type-checked: intervals as pairs of integers, `kind` and `source` strings.
   `[gaps].cadence` is checked against the step only under
@@ -103,7 +113,8 @@ declarations (provenance schema 7). Every entry under Changed is breaking.
   the index axis, on which a declared interval that covers no row closes. In
   the 0.9.0 entry, the `:elapsed` count of `admissible_starts` is no longer
   said to be fewer than `N - k/step` on a gapped record, the `:exact` weight
-  gains the condition of one law of the wait at every start, completeness
+  is stated for a sampled record and gains the conditions on the span and of
+  one law of the wait at every start, completeness
   under detection is stated as it is used (a silence whose ends are at most the
   cadence apart hides no sample, not its converse), and the estimate of 0.554
   at a cadence of ten units is attributed to silences joined across a closure,
@@ -135,11 +146,13 @@ from which a wait is observable follow from the stretches of observed time
   the first or after the last delivered one. Gaps may lie anywhere in the span.
 - `admissible_starts(s, k; mode)`: the number of indices from which a wait of `k`
   time units is observable, a property of the record alone. In `:exact` mode it
-  is the weight of a law truncated by the record, provided the gaps depend
-  neither on the values nor on the times of the observations and the wait has
-  one law at every start: `N - k/step` on a
-  complete regular record, and the sum of `(length - k/step)_+` over the segments
-  of a regular record whose every missing sample is a gap.
+  is the weight of a law truncated by a sampled record, provided the span and
+  the gaps depend neither on the values nor on the times of the samples and
+  the wait has one law at every start; on an event-driven record this version
+  leaves the last observation out of the count, which 0.10.0 changes:
+  `N - k/step` on a complete regular record with a declared step, and the sum
+  of `(length - k/step)_+` over the segments of a regular record whose every
+  missing sample is a gap.
 - `segments.csv` gains the column `positions`, the number of lattice instants of
   a segment (those of the declared step, else time units), and `[series]` the
   keys `sampling_step_declared`, `span` and `span_declared`.

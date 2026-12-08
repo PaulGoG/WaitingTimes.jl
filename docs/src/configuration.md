@@ -96,7 +96,8 @@ prepared input: observation `k` at the position of its row, counted from the
 first observed row. A row whose value is missing keeps its ordinal; under
 `detect = "cadence"` it is a detected gap, the index axis detecting at cadence
 1, and under `detect = "none"` it is no gap, the record being taken as complete
-outside the declarations (a warning counts such rows). A stretch of the clock
+outside the declarations (a warning counts such rows, those off the lattice of
+a declared step apart). A stretch of the clock
 that holds no row at all (a market closure, a timestamp gap of an event
 stream) closes, so a wait across it is shorter by its length. For the three
 kinds of input this is
@@ -170,13 +171,14 @@ ends at an observation, at a lattice instant hidden by a declared interval,
 or at an end of the span. When the spacing ``Δ(u + 1)`` of its two ends
 exceeds the cadence, ``u`` being its number of instants, the time it spans
 outside the declarations becomes detected gaps. The two sides of a declared
-interval between two observations are thus judged apart, as is an end of the
-span. Declared entries merge when they overlap, or when they touch and have a
+interval are thus judged apart, whether it lies between two observations or
+between an observation and an end of the span. Declared entries merge when they overlap, or when they touch and have a
 kind in common, a kind being the set of its `+`-joined parts; the merged
 entry carries the union of the kinds, joined by `+` in the order of
 [`GAP_KINDS`](@ref WaitingTimes.GAP_KINDS) reversed (`session+hole`), and the
-sorted distinct sources of its parts. Touching entries without a common kind
-stay separate gaps. `unknown`, the kind of gaps read from a collection of
+sorted distinct sources of its parts, joined by `;` (a source should therefore
+not contain `;`); a declaration that merges with nothing keeps its source as
+given. Touching entries without a common kind stay separate gaps. `unknown`, the kind of gaps read from a collection of
 schema 2, is kept in a joined kind (`hole+unknown`). The result does not
 depend on the order of the entries, nor on how they are split between
 successive declarations. A declared interval must lie inside the observation
@@ -211,9 +213,10 @@ gaps of such a record is taken as an instant at which nothing was to be
 observed, and a wait across it counts as exact. Under `"none"` a row of the
 input that holds no value and lies outside the declared gaps is no gap: it
 contradicts the statement, and the run warns of the number of such rows; with
-a declared step it also logs how many instants of the lattice outside the
-declared gaps hold no observation, which is how a sample lost without a row
-shows. On an event-driven record a detected gap is an inference from silence
+a declared step it warns apart of the rows without a value that lie off the
+lattice, and logs how many instants of the lattice outside the declared gaps
+hold neither an observation nor a row, which is how a sample lost without a
+row shows. On an event-driven record a detected gap is an inference from silence
 whose start follows the last event, so detection is set to `"none"`, or the
 cadence is chosen at or above the largest spacing of the ends of a silence of
 the observed time ([Producers](@ref)).

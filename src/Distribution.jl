@@ -254,19 +254,23 @@ identifies that law up to the longest stretch of the record. A span that ends
 at the last event, a gap detected from the silence of an event-driven record,
 whose start follows the last event, and pruning that keeps the slot break (b); a wait law that follows a schedule of gaps breaks (c); no censoring
 time computed from the record removes the dependence. In `:elapsed` mode the
-sample is valid on a record without gaps whose last observable instant is
-fixed independently of the observations, under (c): the last sample of a
+sample is valid on a complete record without gaps whose last observable
+instant is fixed independently of the observations, under (c): the last sample of a
 regular sampling grid, or the end of a declared span fixed by a calendar or a
 requested interval. A loss table that reaches the end of the span, or a
 detected gap that ends the last stretch, moves that instant; on a record with
 gaps the pooled estimate mixes starts with different laws and censoring times
 and is not the mixture of their laws. Overlapping waits are serially
 dependent, so the standard errors of Greenwood's formula, which assume
-independent waits, understate the spread. The bounds of
+independent waits, do not hold for the estimate, in either direction. The bounds of
 [`classify`](@ref) do not depend on these conditions; they rest on the
 completeness of the record outside its gaps alone (Pipeline page). Returns the distinct
 times in increasing order and their counts. Another `mode` is refused with an
-`ArgumentError`, a `class` of another length than `s` with a `DimensionMismatch`.
+`ArgumentError`, a `class` of another length than `s` with a `DimensionMismatch`,
+and a class code at a candidate index other than `CLASS_EXACT`,
+`CLASS_GAP_CROSSING` and `CLASS_RIGHT_CENSORED`, or a class of index `N` other
+than `CLASS_RIGHT_CENSORED`, with an `ArgumentError` naming the index and the
+code.
 """
 function censoring_counts(class::AbstractVector{UInt8},
         s::QuantizedSeries{Tv, Tt}, mode::Symbol) where {Tv, Tt}
@@ -275,12 +279,13 @@ function censoring_counts(class::AbstractVector{UInt8},
     ))
     times = s.times
     candidates = candidate_indices(s)
+    check_class_codes(class, candidates, length(s))
     bounds = if mode === :exact
         C = stretch_horizons(s)
         Tt[C[n] for n in candidates if class[n] != CLASS_EXACT]
     elseif mode === :elapsed
         # last instant of the observable set; every candidate lies at or before it
-        e_last = last(stretches(s)).last
+        e_last = last_observable_instant(s)
         Tt[e_last - times[n] for n in candidates if class[n] == CLASS_RIGHT_CENSORED]
     else
         throw(ArgumentError("mode must be :elapsed or :exact, got :$mode"))

@@ -111,6 +111,90 @@
         @test_throws DimensionMismatch WT.censoring_counts(UInt8[R, R, R], s, :exact)
     end
 
+    @testset "Widest unsigned record, candidates at the top of a narrow type" begin
+        top = typemax(UInt64)
+        s = QuantizedSeries([0, 5], UInt64[0, top], 0)
+        τ = waiting_times(s, 5)
+        @test τ == UInt64[top, 0]
+        for mode in (:elapsed, :exact)
+            @test admissible_starts(s, UInt64[1, 2, top]; mode) == [1, 1, 1]
+        end
+        # every index censored: the elapsed censoring times reach the last observation
+        s = QuantizedSeries(Int32[1, 2, 3], [0, 1, tmax], 0)
+        class = first(classify(waiting_times(s, 5), s))
+        @test WT.censoring_counts(class, s, :elapsed) == ([tmax - 1, tmax], [1, 1])
+        # a span that ends at the largest value of a narrow type: the last observation
+        # is a candidate, censored at the end of the span
+        s = QuantizedSeries([0, 0], Int8[0, 100], 0; span = (0, 127))
+        @test candidate_indices(s) == 1:2
+        class, lower, upper = classify(Int8[0, 0], s)
+        @test lower == Int8[126, 26] && upper == Int8[127, 127]
+        for mode in (:elapsed, :exact)
+            @test admissible_starts(s, Int8[1, 26, 27, 126, 127]; mode) == [2, 2, 1, 1, 0]
+        end
+        # supports of two time types
+        δ = threshold(5, QuantizedSeries([0, 5], [0, 5], 0))
+        narrow = WT.WaitingTimeDistribution{Int64}(δ, :sample, :elapsed, [5], [1], [1.0],
+            [1.0], 1, 1, 0, 0)
+        wide = WT.WaitingTimeDistribution{UInt64}(δ, :sample, :elapsed,
+            UInt64[5, UInt64(10) ^ 19], [1, 1], [0.5, 0.5], [0.5, 1.0], 2, 2, 0, 0)
+        @test WT.ks_distance(narrow, wide) == WT.ks_distance(wide, narrow) == 0.5
+    end
+
+    @testset "Time types without a finite range, values that are not integers" begin
+        s = QuantizedSeries([0, 5], BigInt[0, 10], 0; step = 5)
+        @test s.step == 5 && s.step isa BigInt
+        @test declare_gaps(QuantizedSeries([0, 5], BigInt[0, 10], 0), [(2, 5)]).gaps ==
+              [(2, 5)]
+        @test detect_gaps(BigInt[0, 10], 3; declared = [(4, 6)]) == [(1, 4), (6, 10)]
+        plain = QuantizedSeries([0, 0], [0, 10], 0)
+        @test_throws ArgumentError declare_gaps(plain, [(2.5, 5)])
+        @test_throws ArgumentError declare_gaps(plain, [(true, 5)])
+        @test_throws ArgumentError detect_gaps([0, 10], 3; declared = [(4.5, 6)])
+    end
+
+    @testset "Times, kinds and classes that are not what they claim" begin
+        # times off the lattice of the declared step, Bool times, arguments of an empty record
+        @test_throws ArgumentError detect_gaps([0, 7, 20], 15; step = 5)
+        @test_throws ArgumentError detect_gaps([0, 3], 3; step = 2)
+        @test detect_gaps([0, 10, 20], 15; step = 5) == []
+        @test_throws ArgumentError detect_gaps(Bool[false, true], 1)
+        @test_throws ArgumentError detect_gaps(Int8[], 1; span = (0, 200))
+        @test detect_gaps(Int8[], 1; span = (0, 100)) == []
+        @test_throws ArgumentError QuantizedSeries([0.0, 1.0], 0;
+            times = UInt64[0, UInt64(10) ^ 19])
+        # a joined kind is canonical: distinct parts, none detected, in the order of the merge
+        for kind in ("detected+hole", "hole+detected", "detected+detected", "detected+unknown",
+            "hole+session", "hole+hole", "unknown+hole")
+            @test_throws ArgumentError QuantizedSeries([0, 0], [0, 10], 0; gaps = [(4, 6)],
+                gap_kinds = [kind])
+            @test_throws ArgumentError declare_gaps(QuantizedSeries([0, 0], [0, 10], 0),
+                [(4, 6)]; kind)
+        end
+        err = try
+            WT.check_gap_kind("hole+session")
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("session+hole", err.msg)
+        for kind in ("session+hole", "hole+unknown", "session+gap+hole+declared+unknown",
+            "detected", "unknown")
+            @test WT.check_gap_kind(kind) == kind
+        end
+        # class vectors: an unknown code, a class of index N other than right-censored
+        s = QuantizedSeries([0, 0], [0, 1], 0; span = (0, 5))
+        @test candidate_indices(s) == 1:2
+        for bad in (UInt8[R, E], UInt8[R, 0x02], UInt8[R, 0x09], UInt8[0x09, R])
+            @test_throws ArgumentError class_totals(bad, s)
+            @test_throws ArgumentError WT.censoring_counts(bad, s, :exact)
+            @test_throws ArgumentError WT.censoring_counts(bad, s, :elapsed)
+        end
+        plain = QuantizedSeries([0, 0], [0, 1], 0)
+        @test_throws ArgumentError class_totals(UInt8[R, E], plain)
+        @test class_totals(UInt8[R, R], s) ==
+              (n_candidates = 2, n_exact = 0, n_gap_crossing = 0, n_right_censored = 2)
+    end
+
     @testset "Gap share on the span of the model" begin
         values, times = zeros(Int, 5), [0, 1, 2, 6, 7]
         plain = QuantizedSeries(values, times, 0; gaps = [(3, 6)])
