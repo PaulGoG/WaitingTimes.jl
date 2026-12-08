@@ -175,7 +175,7 @@ quiet = count(k -> k > 1 && snaps[k].n == snaps[k - 1].n, eachindex(snaps))
 mktempdir() do dir
     path = joinpath(dir, SYMBOL * ".csv")
     CSV.write(path, trades_table(trades))                # the schema of the processed files
-    rs = read_series(path; format = :tick, value_column = "price", tie_policy = :last)
+    rs = read_series(path; format = :tick, value_column = "price", tie_policy = :first)
     s = quantized_series(rs, DIGITS; detect = :none)
     online = snapshot(est)
     agree = true
@@ -254,7 +254,7 @@ mktempdir() do dir
                     "input" => Dict("path" => tick_file, "format" => "tick",
                         "value_column" => "price",
                         "time_column" => "time_ns", "epoch_unit" => "nanosecond",
-                        "time_unit" => "nanosecond", "tie_policy" => "last", "time_axis" =>
+                        "time_unit" => "nanosecond", "tie_policy" => "first", "time_axis" =>
                             axis,
                         "source_descriptor" => sidecar),
                     "gaps" => Dict("declared" => joinpath(dir, "closures.toml"),
@@ -313,6 +313,8 @@ mktempdir() do dir
         segments_e.start == first.(sessions) &&
             segments_e.stop[1:(end - 1)] == last.(sessions)[1:(end - 1)],
         "the segments of the elapsed axis are the sessions, from open to close")
+    contract(segments_e.stop[end] == span[2],
+        "the last segment runs from its open to the end of the span")
     contract(ci.time_axis === :index && ci.n_gaps == 0, "closures close on the index axis")
     original = CSV.read(joinpath(ci.dir, "gaps_original.csv"), DataFrame)
     contract(original.kind == gaps_e.kind && original.start == gaps_e.start,
