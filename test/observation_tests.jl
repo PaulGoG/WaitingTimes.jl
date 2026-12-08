@@ -913,7 +913,7 @@
             @test s.gaps == [(0, 10), (25, 35)] && s.gap_kinds == ["gap", "gap"]
             c = load_collection(generate(settings).dir)
             series = c.metadata["series"]
-            @test c.metadata["schema"] == "waitingtimes-provenance/6"
+            @test c.metadata["schema"] == "waitingtimes-provenance/7"
             @test series["sampling_step"] == 5 && series["sampling_step_declared"]
             @test series["span"] == [0, 35] && series["span_declared"]
             @test series["n_segments"] == 1 && series["record_length"] == 3

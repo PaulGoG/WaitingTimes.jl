@@ -1311,10 +1311,10 @@ end
             handle = generate(settings)
             cdir = handle.dir
             meta_path = joinpath(cdir, "metadata.toml")
-            @test TOML.parsefile(meta_path)["schema"] == "waitingtimes-provenance/6"
+            @test TOML.parsefile(meta_path)["schema"] == "waitingtimes-provenance/7"
             write(meta_path,
                 replace(read(meta_path, String),
-                    "waitingtimes-provenance/6" => "waitingtimes-provenance/5"))
+                    "waitingtimes-provenance/7" => "waitingtimes-provenance/6"))
             listing(root) = sort!([relpath(joinpath(r, f), root)
                                    for (r, ds, fs) in walkdir(root) for f in vcat(ds, fs)])
             # nothing in the directory changes, the log included; a directory without
@@ -1331,15 +1331,15 @@ end
             # a newer schema is refused alike, the message naming both schemas
             write(meta_path,
                 replace(read(meta_path, String),
-                    "waitingtimes-provenance/5" => "waitingtimes-provenance/7"))
+                    "waitingtimes-provenance/6" => "waitingtimes-provenance/8"))
             err = try
                 generate(settings)
                 nothing
             catch e
                 e
             end
-            @test err isa ArgumentError && occursin("provenance/7", err.msg) &&
-                  occursin("provenance/6", err.msg)
+            @test err isa ArgumentError && occursin("provenance/8", err.msg) &&
+                  occursin("provenance/7", err.msg)
         end
     end
 
@@ -1369,7 +1369,7 @@ end
             times = prepare(elapsed).series.times
             @test times == [1, 2, 5, 6, 7, 8] && prepare(elapsed).series.gaps == [(3, 5)]
             c = load_collection(generate(elapsed).dir)
-            @test c.metadata["schema"] == "waitingtimes-provenance/6" && c.mode === :elapsed
+            @test c.metadata["schema"] == "waitingtimes-provenance/7" && c.mode === :elapsed
             # at δ = 2 no index has a passage; every wait exceeds t_N - t_n, gaps or not
             ch = WaitingTimes.censoring_histogram(c, "2.0")
             @test ch.lower == sort(last(times) .- times[1:(end - 1)]) == [1, 2, 3, 6, 7]

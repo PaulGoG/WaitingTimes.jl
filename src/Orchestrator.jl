@@ -43,7 +43,7 @@ export CollectionHandle, PreparedSeries, SourceRecord, ValidationReport, Compari
        KernelSummary, run_pipeline, prepare, generate, validate
 
 "provenance schema written into metadata files"
-const SCHEMA = "waitingtimes-provenance/6"
+const SCHEMA = "waitingtimes-provenance/7"
 
 """
     CollectionHandle
@@ -838,9 +838,10 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
         schema = get(read_toml(meta_path), "schema", "")
         schema == SCHEMA || throw(ArgumentError(
             "directory $dir holds a collection of provenance schema $(repr(schema)); " *
-            "this version extends collections of $SCHEMA only, whose censoring " *
-            "histograms follow the convention of the mode: generate the collection " *
-            "again under another [output].root, or move the directory away",
+            "this version extends collections of $SCHEMA only, whose candidate " *
+            "indices, detected gaps and merged declarations follow other rules than " *
+            "those of earlier schemas: generate the collection again under another " *
+            "[output].root, or move the directory away",
         ))
     end
     mkpath(joinpath(dir, "distributions"))

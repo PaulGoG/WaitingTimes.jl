@@ -212,7 +212,7 @@ end
 # one on the index axis. The series file holds every payload row of the record,
 # the rows of the holes as missing values, so the index axis is the payload row
 # (counted from the first delivered row) and the declared holes stay gaps, of
-# kind "gap", on both. The collection contract (provenance schema 6, source
+# kind "gap", on both. The collection contract (provenance schema 7, source
 # summary, declared step and span, gap kinds, record structure, per-class
 # partitions, admissible starts) is asserted, so that a change of the producer
 # that breaks it fails here.
@@ -265,7 +265,7 @@ mktempdir() do dir
 
     descriptor = TOML.parsefile(descriptor_path)
     for c in (ce, ci)
-        contract(c.metadata["schema"] == "waitingtimes-provenance/6", "schema 6")
+        contract(c.metadata["schema"] == "waitingtimes-provenance/7", "schema 7")
         contract(read(joinpath(c.dir, "source.toml")) == read(descriptor_path),
             "source.toml is the run's descriptor.toml")
         summary = WaitingTimes.source_summary(c)

@@ -260,7 +260,7 @@ end
         CSV.write(csv, DataFrame(t = 1:n, x = x))
         h = run_pipeline(axis_config(dir, csv, "elapsed"))
         c = load_collection(h.dir)
-        @test c.metadata["schema"] == "waitingtimes-provenance/6"
+        @test c.metadata["schema"] == "waitingtimes-provenance/7"
         for δ in ("0", "1", "2")
             d = distribution(c, δ)
             cc = WaitingTimes.class_counts(c, δ)

@@ -402,7 +402,8 @@ const MANIFEST_FILE = "manifest_snapshot.toml"
 
 "provenance schemas the read side understands"
 const READABLE_SCHEMAS = ("waitingtimes-provenance/2", "waitingtimes-provenance/3",
-    "waitingtimes-provenance/4", "waitingtimes-provenance/5", "waitingtimes-provenance/6")
+    "waitingtimes-provenance/4", "waitingtimes-provenance/5", "waitingtimes-provenance/6",
+    "waitingtimes-provenance/7")
 
 "keys of the `[series]` section a collection of schema 3 or later must carry"
 const SERIES_KEYS = ("time_axis", "time_unit", "time_unit_original", "record_length",
@@ -460,9 +461,9 @@ $(TYPEDSIGNATURES)
 
 Open the collection at `dir` (a directory holding `metadata.toml`). The
 metadata are validated: the provenance schema must be one this version reads
-(`waitingtimes-provenance/2`, `/3`, `/4`, `/5` or `/6`), a collection of schema 3 or
+(`waitingtimes-provenance/2` to `/7`), a collection of schema 3 or
 later must state its time axis (`elapsed` or `index`), time units and record
-structure, and one of schema 6 its declarations: `sampling_step_declared` and
+structure, and one of schema 6 or later its declarations: `sampling_step_declared` and
 `span_declared`, each a `Bool`, and `span`, two integers with
 `span[1] < span[2]`. Collections of schema 2 are read with time axis
 `:elapsed`. Returns a [`Collection`](@ref). Throws an `ArgumentError` when
@@ -580,7 +581,11 @@ gap-crossing and right-censored indices, at the end of the stretch observed
 before their first gap. From schema 6 the stretch is the stretch of observed
 time of [`classify`](@ref WaitingTimes.classify), on the declared sampling
 lattice and within the declared observation span, and the end of the record
-in `:elapsed` mode its last observable instant. A collection of schema 3 or 4 holds the right-censored
+in `:elapsed` mode its last observable instant. From schema 7 the last
+observation is among the candidate indices when an observable instant follows it
+([`candidate_indices`](@ref WaitingTimes.candidate_indices)), and detected gaps
+are those of the silences judged one by one
+([`detect_gaps`](@ref WaitingTimes.detect_gaps)). A collection of schema 3 or 4 holds the right-censored
 indices alone, at the lower bound of [`classify`](@ref WaitingTimes.classify),
 in both modes. `nothing` for a collection written before the
 histograms were recorded (provenance schema 2).
