@@ -3,6 +3,112 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
+## [0.10.0] - 2026-12-08
+
+The last observation is a candidate when observable time follows it, detection
+judges every silence alone, and declared gaps merge whatever the order of the
+declarations (provenance schema 7). Every entry under Changed is breaking.
+
+### Added
+
+- `candidate_indices(s)`: the candidate indices of a series, `1:N-1`, or `1:N`
+  when an observable instant follows the last observation.
+
+### Changed
+
+- Index `N` is a candidate when an observable instant follows the last
+  observation, that is when the observation span, outside its gaps, reaches
+  beyond `t_N`. It is then right-censored, with `lower = C_N` (the time to the
+  end of its stretch, possibly 0) and the sentinel `upper`, and in `:elapsed`
+  mode censored at the time to the last observable instant of the record;
+  `n_candidates`, `n_right_censored`, both censoring histograms and
+  `admissible_starts` count it. 0.9.0 left it out, one start per record, a
+  relative effect of order `1/N` on one record that pooling short records does
+  not remove, whereas now the `:exact` weight and the censored sample of an
+  event-driven record with a span fixed by a calendar hold with index `N`
+  counted. Nothing changes without observable time after `t_N`: without a
+  declared span, with a span that ends one unit after the last observation, and
+  on a sampled record detected at the cadence of its step, whose instants after
+  `t_N` are gaps. The online estimator declares no end of observation and keeps
+  `n_seen - 1` candidates. On `time_axis = "index"` the span ends with the last
+  row inside the clock span, so an event-driven record with a declared end has
+  `N` candidates on the elapsed axis and `N - 1` on the index axis.
+- Detection judges every silence alone. A silence is a maximal run of
+  consecutive instants of the sampling lattice, inside the observation span,
+  that hold no observation and lie in no declared interval; it ends at an
+  observation, at a lattice instant hidden by a declared interval, or at an end
+  of the span, and is unobserved time when the spacing of its two ends,
+  `step·(u + 1)` for `u` instants, exceeds the cadence. 0.9.0 added the
+  uncovered instants on the two sides of a declared interval between two
+  observations; 0.10.0 judges each side alone, as 0.9.0 already judged an end
+  of the span. The two agree where no declared interval hides a lattice instant
+  between two observations, and wherever the cadence equals the step (every
+  sampled record with the default cadence); elsewhere the detected gaps of
+  0.10.0 are a subset of those of 0.9.0. On 20 000 sessions of ten time units
+  with an arrival at each unit with probability 0.2 and continuous independent
+  values, separated by declared closures, the exact survival at `δ = 0` after
+  five steps is 0.615. The `:exact` Kaplan–Meier estimate from the stored
+  products was 0.554 with a cadence of ten units and 0.302 with one of four
+  under 0.9.0. It is now 0.613 under `detect = "none"` and with cadences of 100
+  and of ten units, the latter detecting the 2 074 sessions without an arrival
+  and nothing else, which moves no censoring time; a cadence of seven units
+  gives 0.566 and one of four 0.389. `declare_gaps` on a series that already
+  holds detected gaps still does not apply the cadence again: a detected gap is
+  cut around the new declaration and its parts stay.
+- Declared entries merge when they overlap, or when they touch and have a kind
+  in common, a kind being the set of its `+`-joined parts; the merged entry
+  has the union of the kinds, in the order of `GAP_KINDS` reversed, and the
+  sorted distinct sources of its parts. The result no longer depends on the
+  order of the declarations, of the entries or of successive `declare_gaps`
+  calls, nor on the names of the kinds. `unknown` is kept in a joined kind
+  (`hole+unknown`). Touching entries without a common kind stay separate.
+- `class_totals(class, s)` takes the series, over whose candidate indices it
+  counts; the one-argument method is removed.
+- Provenance schema 7 (`waitingtimes-provenance/7`). Identifiers are unchanged.
+  A collection of schema 6 or earlier is read as written and is not extended;
+  functions evaluated on its loaded series (`classify`, `admissible_starts`,
+  `censoring_counts`) follow the rules of this version.
+- `describe` takes the share of gaps over the span of the model, `[t_1, t_N + 1)`
+  without a declared span.
+
+### Fixed
+
+- Series at the full width of the time type are classified as under 0.8.0, a
+  regression of 0.9.0; `segment_table` alone refuses a segment whose `stop` or
+  `positions` does not fit. `ks_distance` compares supports beyond
+  `typemax(Int64)` exactly.
+- Arguments outside the time type are refused with an `ArgumentError` naming
+  them. `declare_gaps` refuses a kind of which `detected` is a part,
+  `detect_gaps` times that do not strictly increase, `classify` a negative
+  waiting time, and `censoring_counts` a class vector of another length than
+  the series.
+- A session that extends a collection compares the prepared series with the
+  stored one in values, times, gaps, gap kinds, gap sources, declared step and
+  declared span. `load_collection` validates `sampling_step_declared`,
+  `span_declared` and `span` of a collection of schema 6 or later. A gap file is
+  type-checked: intervals as pairs of integers, `kind` and `source` strings.
+  `[gaps].cadence` is checked against the step only under
+  `detect = "cadence"`. Under `detect = "none"` the warning counts the rows
+  without a value in the observation span, on the declared lattice and outside
+  the declared gaps, and the log of the silent lattice instants does not count
+  them again. The check of the declarations tests spacings beyond
+  `typemax(Int64)` without overflow and names the gap file. Series files hold
+  `Int64` times and gap bounds and values of `Int8` to `Int64`; a quantity
+  outside `Int64` is refused with an `ArgumentError`.
+- The documentation states the conditions under which the `:exact` and
+  `:elapsed` weights and the censored sample hold, as sufficient conditions:
+  completeness of the record outside its gaps, an observable set independent
+  of the samples of the source, and one law of the wait at every admissible
+  start; the closed forms of the weight on complete regular records only; and
+  the index axis, on which a declared interval that covers no row closes. In
+  the 0.9.0 entry, the `:elapsed` count of `admissible_starts` is no longer
+  said to be fewer than `N - k/step` on a gapped record, the `:exact` weight
+  gains the condition of one law of the wait at every start, completeness
+  under detection is stated as it is used (a silence whose ends are at most the
+  cadence apart hides no sample, not its converse), and the estimate of 0.554
+  at a cadence of ten units is attributed to silences joined across a closure,
+  not to silences inside the sessions.
+
 ## [0.9.0] - 2026-12-05
 
 A series declares how it was observed, by its sampling step and its observation
@@ -30,13 +136,10 @@ from which a wait is observable follow from the stretches of observed time
 - `admissible_starts(s, k; mode)`: the number of indices from which a wait of `k`
   time units is observable, a property of the record alone. In `:exact` mode it
   is the weight of a law truncated by the record, provided the gaps depend
-  neither on the values nor on the times of the observations: `N - k/step` on a
+  neither on the values nor on the times of the observations and the wait has
+  one law at every start: `N - k/step` on a
   complete regular record, and the sum of `(length - k/step)_+` over the segments
-  of a regular record whose every missing sample is a gap. In `:elapsed` mode it
-  counts the indices whose instant `t_n + k` is observable, fewer than
-  `N - k/step` on a gapped record; it is that weight on a record without gaps
-  and an approximation while gaps are short and few, the law of the first
-  observed passage varying with the gaps ahead of a start.
+  of a regular record whose every missing sample is a gap.
 - `segments.csv` gains the column `positions`, the number of lattice instants of
   a segment (those of the declared step, else time units), and `[series]` the
   keys `sampling_step_declared`, `span` and `span_declared`.
@@ -69,19 +172,19 @@ from which a wait is observable follow from the stretches of observed time
   Kaplan–Meier estimate from the stored products gives 0.613 after five steps
   against an exact 0.615, with detection off or with a cadence of 100 units,
   whatever the length of the closures; 0.8.0 gave 0.39 with closures of fifteen
-  units and a cadence of ten. A cadence that marks silences inside the sessions
-  still biases the estimate (0.554 at ten units, 0.302 at four): a detected gap
-  on an event-driven record is an inference from silence and follows the last
-  event.
+  units and a cadence of ten. A cadence of ten units, which detects silences
+  joined across a closure, still biases the estimate (0.554), and one of four
+  units gives 0.302: a detected gap on an event-driven record is an inference
+  from silence and follows the last event.
 - `classify`, the `:exact` horizon rule and the dense files take their bounds
   from the end of the stretch of observed time that holds the index, as the
   `:exact` censoring histogram of 0.8.0 already did; `lower` of an index that is
   not exact equals its censoring time. The bounds grow for a declared gap that
   starts later than one time unit after the last observation before it, where
   0.8.0 stopped at that observation; this rests on what the gap list asserts, now
-  documented: with `detect = "cadence"` a silence longer than the cadence is
-  unobserved time, and with `detect = "none"` the record is complete outside the
-  declared gaps. A run under `detect = "none"` warns of the rows without a value
+  documented: with `detect = "cadence"` a silence whose ends are at most the
+  cadence apart hides no sample, and with `detect = "none"` the record is
+  complete outside the declared gaps. A run under `detect = "none"` warns of the rows without a value
   that no declared gap covers and, with a declared step, logs the number of
   lattice instants outside the declared gaps that hold no observation.
 - In `:elapsed` mode an index without an observed passage is censored at the last

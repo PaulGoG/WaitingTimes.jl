@@ -672,10 +672,11 @@ maximal run. An exact wait, `τ[n] ≤ C_n`, has ``T`` = `lower` = `upper` =
 `upper = τ[n]`. A right-censored index (no observed passage) has
 ``T > \\mathrm{lower}`` with `lower = C_n`; its `upper` is the sentinel
 `typemax`, not a bound, as the index may have no passage at all. On a declared
-step ``T \\ge \\mathrm{lower} + Δ`` in both cases. The bounds hold provided the
-record is complete outside its gaps, which is what the gap list asserts: under
-detection the record is taken to hold every sample of a silence whose ends are
-at most the cadence apart, and with `detect = :none` the record is complete outside the declarations. They
+step ``T \\ge \\mathrm{lower} + Δ`` in both cases. The bounds rest on
+completeness alone, the record holding every sample of the source outside its
+gaps, which is what the gap list asserts: under detection a silence whose ends
+are at most the cadence apart is taken to hide no sample, and with
+`detect = :none` the record is taken as complete outside the declarations. They
 bound the true wait including the passages a gap may hide (the `:exact`
 convention); in `:elapsed` mode an index without an observed passage is
 censored at the last observable instant of the record (see
@@ -741,20 +742,30 @@ observation span, gaps). In `:exact` mode every lattice instant of
 horizon of [`classify`](@ref); in `:elapsed` mode the instant ``t_n + k`` must
 be observable. The lattice is that of the declared step ``Δ``, else every time
 unit, and a `k` that is not a multiple of it gives 0. On a complete regular
-record of ``N`` samples both modes give ``N - k/Δ``; on a regular record in
-stretches of ``L_s`` samples (`length` of [`segment_table`](@ref), which equals
-`positions` when the step is declared) the `:exact` count is
-``\\sum_s (L_s - k/Δ)_+``. In `:exact` mode, with gaps that depend neither on
-the values nor on the times of the observations and a law ``p`` of the wait that
-is the same at every start, the expected number of exact waits of length ``k``
-is ``w(k)\\,p(k)``, ``w(k)`` this count; gaps detected from the silence of an
-event-driven record follow the times and break the identity. In `:elapsed`
-mode the count states where a wait of ``k`` can be
-recorded and no more: the chance that the first observed passage falls at
-``t_n + k`` depends on which instants between are observed, so
-``w(k)\\,p(k)`` is the expected count on a record without gaps and an
-approximation where gaps are short and few. `k < 1` or another `mode` is
-refused with an `ArgumentError`.
+record of ``N`` samples at step ``Δ`` both modes give ``N - k/Δ`` for ``k`` a
+positive multiple of ``Δ`` up to ``(N - 1)Δ``, and 0 beyond; on a regular
+record whose every missing sample is a gap, in stretches of ``L_s`` samples
+(`length` of [`segment_table`](@ref), which equals `positions` when the step is
+declared), the `:exact` count is ``\\sum_s (L_s - k/Δ)_+``. Neither form holds
+for irregular time stamps. In `:exact` mode, with ``w(k)`` this count and
+``\\mathrm{count}(k)`` the number of exact waits of length ``k``,
+``\\mathrm{E}[\\mathrm{count}(k)] = \\mathrm{E}[w(k)]\\,p(k)`` provided (a) the
+record is complete outside its gaps, (b) the observable set (span and gaps) is
+independent of the values and of the times of the samples of the source, and
+(c) the wait has one law ``p`` at every admissible start. On a sampled record
+``w(k)`` is fixed by the gaps and the identity reads
+``\\mathrm{E}[\\mathrm{count}(k)] = w(k)\\,p(k)``; on an event-driven record the
+expectation runs over the arrivals, and the identity does not hold for the ratio
+of the two on one record. A span that ends at the last event, gaps detected
+from the silence of an event-driven record and pruning that keeps the slot
+break (b); a law of the wait that follows a schedule of gaps breaks (c). In
+`:elapsed` mode the count states where a wait of ``k`` can be recorded, and no
+more. On a record without gaps, under (b) for the span and (c), the two modes
+coincide and the identity holds with this count; on a gapped record the
+`:elapsed` count at ``k`` is not ``w(k)\\,p(k)``: a passage hidden in a loss
+lengthens the recorded wait, and a closure adds its length to the waits that
+cross it, whose law then depends on the distance of the start to the closure.
+`k < 1` or another `mode` is refused with an `ArgumentError`.
 """
 function admissible_starts(s::QuantizedSeries, k::Integer; mode::Symbol = :elapsed)
     return only(admissible_starts(s, [k]; mode))

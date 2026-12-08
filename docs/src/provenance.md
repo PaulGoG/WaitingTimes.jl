@@ -35,7 +35,7 @@ they differ ([Pipeline](pipeline.md)).
 
 ## Files
 
-`metadata.toml` (schema `waitingtimes-provenance/6`) holds the schema
+`metadata.toml` (schema `waitingtimes-provenance/7`) holds the schema
 version, the `[artefact]` section (identifier, kind, creation time, parents),
 the `[identity]`, the `[series]` section, the `[dataset]` section with the
 descriptor, the `[source]` section when `[input].source_descriptor` is set,
@@ -52,7 +52,9 @@ that completed.
   (`sampling_step`, `sampling_step_declared`), record length in sampling
   steps, number of segments, the stretches of observed time (`n_segments`),
   and the observation span `[start, stop)` and whether it is declared
-  (`span`, `span_declared`). The input file is named by its path relative to
+  (`span`, `span_declared`); [`load_collection`](@ref) refuses a collection of
+  schema 6 or later whose `sampling_step_declared`, `span_declared` or `span`
+  is missing or malformed. The input file is named by its path relative to
   `[output].root`, the directory that holds the collection, with `/`
   separators: `normpath(joinpath(dirname(collection), source))` names the
   input as long as the two keep their places (the path is resolved lexically,
@@ -106,21 +108,48 @@ was merged into it, and the bounds of [`classify`](@ref) ran to the last
 observation before the first gap. It declares neither sampling step nor
 observation span. From schema 6 the histograms and the bounds follow the
 stretches of observed time on the declared step and within the declared span
-([Observation record](@ref), [Pipeline](pipeline.md)).
+([Observation record](@ref), [Pipeline](pipeline.md)). A collection of schema
+6 (0.9) reads as written. From schema 7 the last observation is a candidate
+when an observable instant follows it, detection judges each side of a
+declared interval apart, and touching declared gaps merge when their kinds
+share a part ([Gap kinds](@ref)). "Read as written" concerns the files of a
+collection: functions evaluated on its loaded series ([`classify`](@ref),
+[`admissible_starts`](@ref), `censoring_counts`) follow the rules of the
+installed version.
 The identifier names the series and the mode, not the code, so collections of
 two schemas can share an identifier and differ in their content: a consumer
-keys stored results on the identifier and the schema. Between schemas 5 and 6
-the waiting times, the classes, the distributions with their class columns and
-the `:elapsed` censoring histograms of one configuration are the same. With
-detected gaps alone everything else is the same as well. With declared gaps
-the rows of `segments.csv` and `n_segments` differ, a segment being a stretch
-of observed time where 0.8 took it from its first to its last observation, and
-where declared gaps overlap detected ones so does the gap table (the declared
-gaps keep their extent). Where a declared gap starts later than one time unit
-after an observation the `lower` bounds of the dense files, the `:exact`
-censoring histograms and the `:exact` totals under a horizon differ as well. A
-`span` key in a gap file written for 0.8, ignored by that version, is honoured
-under the same identifier and moves the `:elapsed` censoring times. A session of
+keys stored results on the identifier and the schema. Between schemas 6 and 7
+one configuration gives different files in three cases. On a record with
+observable time after its last observation, index ``N`` is a candidate:
+`n_candidates`, `n_right_censored`, both censoring histograms and the
+admissible starts count it, and the dense files give it `lower` ``= C_N`` and
+the sentinel `upper`. With declared gaps and a cadence above the step,
+detection judges the two sides of a declared interval between two
+observations apart, and the detected gaps, with the segments, classes, bounds
+and histograms that follow from them, can differ; the detected gaps of schema 7
+are a subset of those of schema 6. Declared gaps that touch and share a kind
+only through a joined kind (`session+hole` beside `hole`) now merge, and the
+source of a merged gap is the sorted list of the distinct sources of its parts.
+Between schemas 5 and 6 the waiting times, the classes, the distributions with
+their class columns and, without a `span` key, the `:elapsed` censoring
+histograms of one configuration are the same. With detected gaps alone
+everything else is the same as well, except the `positions` column of
+`segments.csv` and the `[series]` keys `sampling_step_declared`, `span` and
+`span_declared`, which schema 5 lacks. With declared gaps the rows of
+`segments.csv` and `n_segments` differ, a segment being a stretch of observed
+time where 0.8 took it from its first to its last observation, and where
+declared gaps overlap detected ones so does the gap table (the declared gaps
+keep their extent). Where a declared gap starts later than one time unit after
+an observation the `lower` bounds of the dense files and the `:exact` totals
+under a horizon differ as well; the `:exact` censoring histograms differ only
+where 0.8 merged a detected gap into a declared one and 0.9 detects nothing
+before it, or through a `span` key. A `span` key in a gap file written for
+0.8, ignored by that version, is honoured under the same identifier: it moves
+the `:elapsed` censoring times and, with them, the last stretch (the `:exact`
+censoring times, the `lower` bounds, `segments.csv` and `n_segments`), adds
+detected gaps before the first and after the last observation under
+`detect = "cadence"`, and is refused when it does not hold the observations.
+A session of
 this version does not extend a collection of another schema: the session
 stops before anything in its directory changes, and the collection is generated
 again under another `[output].root` or after its directory is moved away.

@@ -63,30 +63,42 @@ c.metadata["producer"]                    # code identity of WaitingTimes in the
 
 `class_counts` and `censoring_histogram` return `nothing` for a collection of
 provenance schema 2. The histogram and the distribution form a right-censored
-sample in either mode ([Pipeline](pipeline.md)), in a collection of schema 5
-under the rule of the version that wrote it ([Provenance](provenance.md)); in a
-collection of schema 3 or 4 the histogram holds the right-censored indices
+sample in either mode, under the conditions stated on the
+[Pipeline](pipeline.md) page; in a collection of schema 5 or 6 the histogram
+follows the rule of the version that wrote it ([Provenance](provenance.md)),
+and in a collection of schema 3 or 4 it holds the right-censored indices
 alone, at the lower bound of [`classify`](@ref), in both modes.
+`candidate_indices(s)` returns the candidate indices of a series, and
+`class_totals(class, s)` the counts of the classes over them.
 `WaitingTimes.describe(s)` summarises a series (observations, record length,
 time span, value statistics, sampling step, gaps by kind), and with CairoMakie
 loaded `WaitingTimes.plot_values(s)` draws its value histogram.
 
 The finite record enters an analysis in one of two ways. By truncation, the
 completed waits are fitted with a model weighted by ``w(k)``, the number of
-starts from which a wait of ``k`` is observable ([Observation record](@ref)),
-from [`admissible_starts`](@ref). In `:exact` mode the weighted model is the
-law of the completed waits, provided the gaps depend neither on the values nor
-on the times of the observations; on a regularly sampled record whose every missing
-sample is a gap the weight is ``w(k) = \sum_s (L_s - k/Δ)_+`` with ``L_s``
-the `length` column of `segments.csv` and ``Δ`` the sampling period. In
-`:elapsed` mode ``w(k)`` is that weight on a record without gaps, ``N - k/Δ``,
-and with gaps an approximation that is good while they are short and few:
-it counts where a wait can be recorded, while the law of the first observed
-passage varies with the gaps ahead of a start. By censoring, the distribution
-and the censoring histogram are taken as a right-censored sample, under the
-conditions stated on the [Pipeline](pipeline.md) page. Both follow from the
-same record: in `:exact` mode ``w(k)`` counts the indices with ``C_n \ge k``,
-and ``C_n`` is the censoring time of every index the distribution leaves out.
+candidate indices from which a wait of ``k`` is observable
+([Observation record](@ref)), from [`admissible_starts`](@ref). In `:exact`
+mode the expected number of exact waits of length ``k`` is
+``\mathrm{E}[w(k)]\,p(k)``, provided the record is complete outside its gaps,
+the observable set (span and gaps) is independent of the values and of the
+times of the samples of the source, and the wait has one law ``p`` at every
+admissible start; on a sampled record ``w(k)`` is fixed by the gaps and the
+expected count is ``w(k)\,p(k)``. On a complete regular record of ``N``
+samples the weight is ``N - k/Δ`` for ``k`` a positive multiple of ``Δ`` up to
+``(N - 1)Δ``, and on a regularly sampled record whose every missing sample is
+a gap ``w(k) = \sum_s (L_s - k/Δ)_+`` with ``L_s`` the `length` column of
+`segments.csv` and ``Δ`` the sampling period; neither form holds for irregular
+time stamps. In `:elapsed` mode ``w(k)`` states where a wait of ``k`` can be
+recorded, and no more: on a record without gaps the two modes coincide and the
+identity holds under the same conditions, whereas on a gapped record the
+`:elapsed` count at ``k`` is not ``w(k)\,p(k)``, a passage hidden in a loss
+lengthening the recorded wait and a closure adding its length to the waits
+that cross it, whose law then depends on the distance of the start to the
+closure ([Observation record](@ref)). By censoring, the distribution and the censoring
+histogram are taken as a right-censored sample, under the conditions stated on
+the [Pipeline](pipeline.md) page. Both follow from the same record: in
+`:exact` mode ``w(k)`` counts the candidate indices with ``C_n \ge k``, and
+``C_n`` is the censoring time of every index the distribution leaves out.
 
 A collection generated with `[input].source_descriptor` names its source.
 `source_descriptor(c)` returns the descriptor's table, and `source.toml` in
@@ -109,7 +121,7 @@ page, among them
 | Group | Names |
 |---|---|
 | read side of collections | `load_collection`, `thresholds`, `distribution`, `class_counts`, `censoring_histogram`, `source_descriptor`, `source_summary`, `segment_lengths`, `record_length` |
-| series tools | `classify`, `class_totals`, `gap_table`, `observed_mask`, `describe` |
+| series tools | `classify`, `candidate_indices`, `class_totals`, `gap_table`, `observed_mask`, `describe` |
 | accessors of a distribution | `support`, `counts`, `probabilities`, `cumulative`, `survival`, `nsamples`, `ks_distance` |
 | figures (CairoMakie extension) | `figure_theme`, `stroke_color`, `decade_ticks`, `save_figure`, `plot_series`, `plot_distribution`, `plot_values` |
 | provenance | `Provenance.artefact_id`, `content_hash`, `canonical_toml`, `git_state`, `hardware_fingerprint`, `backup_existing!` |
@@ -117,11 +129,13 @@ page, among them
 The field layout of [`WaitingTimeDistribution`](@ref) (twelve fields,
 `horizon` last) and its twelve- and eleven-argument constructors, the latter
 without a horizon, are part of the contract, as are the file layout and
-column names of a collection of provenance schema 6 (schemas 2 to 5 are
+column names of a collection of provenance schema 7 (schemas 2 to 6 are
 also read): among them the `[series]` keys `sampling_step`,
 `sampling_step_declared`, `span`, `span_declared`, `record_length` and
 `n_segments` of `metadata.toml`, and the columns `start`, `stop`, `length`,
 `positions`, `kind_before` and `kind_after` of `segments.csv`.
+[`load_collection`](@ref) refuses a collection of schema 6 or later whose
+`sampling_step_declared`, `span_declared` or `span` is missing or malformed.
 
 Two lower-level readers suit tabular work:
 
@@ -198,9 +212,11 @@ resolve and is counted as censored on arrival; a value above the bound is an
 error under `bound_policy = :error` and a missing observation under `:skip`.
 `horizon` evicts indices pending longer than ``H`` and counts them as
 censored at ``H``; the distributions carry `horizon = H` and, on a series
-without gaps, equal `empirical_distribution(τ, δ, s; horizon = H)` of the
-batch evaluation (the indices still pending at the end are censored at their
-elapsed time). A stream counts every resolved wait as exact, whereas a value
+without gaps and without observable time after its last observation, equal
+`empirical_distribution(τ, δ, s; horizon = H)` of the batch evaluation (the
+indices still pending at the end are censored at their elapsed time). A
+stream declares no end of observation, so its candidates are the samples seen
+but the last. A stream counts every resolved wait as exact, whereas a value
 skipped under `:skip` is a missing observation, which makes the batch series
 gapped and its waits across it gap-crossing. The heap holds at most twice the
 largest number of samples that have fallen within one horizon, or 1024

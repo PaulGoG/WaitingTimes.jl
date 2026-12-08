@@ -14,7 +14,7 @@ breaks it fails there.
 ## The collection contract
 
 Whatever the input, a collection of provenance schema
-`waitingtimes-provenance/6` holds
+`waitingtimes-provenance/7` holds
 
 - the source descriptor of the input verbatim (`source.toml`) and its
   normalised summary (`[source]` of `metadata.toml`: producer, version, code
@@ -135,18 +135,20 @@ identity of the producer beside the version.
 | Collection | From the session |
 |---|---|
 | series | the price-forming prints, time in nanoseconds since the UNIX epoch, at the venue's resolution (`timestamp_unit` of the sidecar: nanoseconds on the SIP, microseconds on Binance) |
-| observation span | from the open of the first session to the end of the capture: the close of the last session or the end of the last requested date of a backfill, both fixed by the calendar. A tape that stops before either ends at its last print, and its censoring in `:elapsed` mode then depends on the arrivals ([Pipeline](pipeline.md)). The producer writes no end of the record on the exchange clock; it follows from the venue's calendar or from the requested dates |
-| gaps | the exchange closures between sessions, kind `session`, from the venue's calendar (`provider_spec`: time zone, regular session; `session_days`). A declared closure keeps the extent of the calendar, and the cadence measures the silence of the open market alone: set `detect = "none"`, or a cadence above the longest silence of the open market, since a detected gap starts after the last print and its censoring then depends on the waits ([Pipeline](pipeline.md)). The producer writes no loss intervals. What it states of completeness is the status of the session in the sidecar (`completed`), the marker `<day>.incomplete.toml` beside a day file that is not whole, and the count of trade-identifier breaks of a bulk backfill; `detect = "none"` is justified for a completed session without markers, and an outage of the feed within it is otherwise known only by its silence |
+| observation span | from the open of the first session to the end of the capture: the close of the last session or the end of the last requested date of a backfill, both fixed by the calendar. A tape that stops before either ends at its last print, and its censoring then depends on the arrivals ([Pipeline](pipeline.md)). The producer writes no end of the record on the exchange clock; it follows from the venue's calendar or from the requested dates |
+| gaps | the exchange closures between sessions, kind `session`, from the venue's calendar (`provider_spec`: time zone, regular session; `session_days`). A declared closure keeps the extent of the calendar, and the cadence measures the silence of the open market alone. Set `detect = "none"`, or a cadence at or above the largest spacing, within the open sessions, between consecutive prints and between a print and the nearest instant of the adjacent closure: nothing is then detected inside or beside a session with prints, and the `:exact` censored sample is that of `detect = "none"`. A session without a print is one silence, detected when the spacing of its two ends exceeds the cadence; this leaves the `:exact` sample unchanged and removes the session from the observable set of the `:elapsed` mode. A gap detected inside or beside a session starts after the last print, and its censoring depends on the waits ([Pipeline](pipeline.md)). The producer writes no loss intervals. What it states of completeness is the status of the session in the sidecar (`completed`), the marker `<day>.incomplete.toml` beside a day file that is not whole, and the count of trade-identifier breaks of a bulk backfill; `detect = "none"` is justified for a completed session without markers, and an outage of the feed within it is otherwise known only by its silence |
 | `time_axis = "elapsed"` | exchange time at the stream's resolution |
 | `time_axis = "index"` | the trade count; closures close |
 | source | the session sidecar |
 
-`examples/tick_stream.jl` declares the closures of the calendar and the span
+`examples/tick_stream.jl` resolves equal time stamps by the first print
+(`tie_policy = "first"`), as its stream does (`late_policy = :skip` keeps the
+first print of a tie), and declares the closures of the calendar and the span
 from the open of the first session to the last print of its tape, which stops
-inside a session. Under
-`detect = "cadence"` with a cadence of one minute the closures keep the
-extent of the calendar and the segments of the elapsed axis are the sessions,
-from open to close, which the contract asserts.
+inside a session. Under `detect = "cadence"` with a cadence of one minute the
+closures keep the extent of the calendar. The contract asserts schema 7, every
+segment of the elapsed axis but the last from open to close, and the last from
+its open to the end of the span.
 
 The prints of one matching event share the exchange timestamp (on a liquid
 crypto pair most consecutive prints), so on the elapsed axis `tie_policy`

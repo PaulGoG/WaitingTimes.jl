@@ -38,7 +38,7 @@ steps = [                         # applied in order; see Preprocessing steps be
 [gaps]
 declared = ""                     # TOML of declared gaps and of the observation span; "" = none
 detect = "cadence"                # "none" | "cadence"
-cadence = 1                       # >= 1 and >= sampling_step; longest silence that is not a gap, in time units; default: the declared sampling_step, else 1
+cadence = 1                       # >= 1, and >= sampling_step under detect = "cadence"; largest spacing of the ends of a silence that is not a gap, in time units; default: the declared sampling_step, else 1
 mode = "elapsed"                  # "elapsed" | "exact"
 
 [quantization]
@@ -93,10 +93,13 @@ column in `time_unit`, or the sample index when there is none, and waiting
 times are elapsed times on that clock, closures and outages included. With
 `time_axis = "index"` the series is placed on the row ordinal of the
 prepared input: observation `k` at the position of its row, counted from the
-first observed row. A row whose value is missing keeps its ordinal and stays
-a gap, whereas a stretch of the clock that holds no row at all (a market
-closure, a timestamp gap of an event stream) closes, so a wait across it is
-shorter by its length. For the three kinds of input this is
+first observed row. A row whose value is missing keeps its ordinal; under
+`detect = "cadence"` it is a detected gap, the index axis detecting at cadence
+1, and under `detect = "none"` it is no gap, the record being taken as complete
+outside the declarations (a warning counts such rows). A stretch of the clock
+that holds no row at all (a market closure, a timestamp gap of an event
+stream) closes, so a wait across it is shorter by its length. For the three
+kinds of input this is
 
 | Input | `elapsed` | `index` |
 |---|---|---|
@@ -128,6 +131,13 @@ to it, so a configuration without a declared step keeps its identifier. A
 spacing that does not follow the declared step is refused with an error that
 names `[input] sampling_step` and the two observations.
 
+On `time_axis = "index"` the samples of the source are the rows of the input:
+a declared interval that covers no row closes, and the waits across it count
+no time. That is right for an interval in which the source produced no sample
+(a closure) and understates a loss whose samples have no row: a lost sample
+needs a row, without a value, to keep its slot. The preparation logs the gaps
+that close.
+
 ## Gap kinds
 
 Every gap carries a kind and a source. Gaps detected from the spacing of
@@ -152,17 +162,25 @@ source = "exchange calendar"
 table (`masks/gaps.csv`) of a DeepSpaceTelemetry.jl run, `session` a session
 calendar or an exchange closure, `declared` any other declaration. Declared
 intervals keep their extent, kind and source, and a detected gap is never
-merged into them: detection measures the silence outside the declarations.
-Between consecutive observations, and between the ends of the span and the
-first and last observation, the lattice instants covered by no declaration
-are counted, and when ``Δ(u + 1)`` exceeds the cadence, ``u`` being their
-number and ``Δ`` the declared sampling step (one time unit without one), the
-parts of that interval outside the declarations that hold such an instant
-become detected gaps. Declarations of one kind that overlap or touch merge;
-touching declarations of different kinds stay separate gaps; overlapping ones
-of different kinds merge, with the kinds joined by `+` (`session+hole`). A
-declared interval must lie inside the observation span and contain no
-observation. It refers to the clock of the series after the preprocessing
+merged into them: detection measures the silence outside the declarations. A
+silence is a maximal run of consecutive instants of the sampling lattice
+(that of the declared step ``Δ``, every time unit without one), inside the
+observation span, that hold no observation and lie in no declared interval; it
+ends at an observation, at a lattice instant hidden by a declared interval,
+or at an end of the span. When the spacing ``Δ(u + 1)`` of its two ends
+exceeds the cadence, ``u`` being its number of instants, the time it spans
+outside the declarations becomes detected gaps. The two sides of a declared
+interval between two observations are thus judged apart, as is an end of the
+span. Declared entries merge when they overlap, or when they touch and have a
+kind in common, a kind being the set of its `+`-joined parts; the merged
+entry carries the union of the kinds, joined by `+` in the order of
+[`GAP_KINDS`](@ref WaitingTimes.GAP_KINDS) reversed (`session+hole`), and the
+sorted distinct sources of its parts. Touching entries without a common kind
+stay separate gaps. `unknown`, the kind of gaps read from a collection of
+schema 2, is kept in a joined kind (`hole+unknown`). The result does not
+depend on the order of the entries, nor on how they are split between
+successive declarations. A declared interval must lie inside the observation
+span and contain no observation. It refers to the clock of the series after the preprocessing
 steps: a step with `splice = true` moves the later times back, and a
 declaration has to follow.
 
@@ -175,24 +193,30 @@ before the first or after the last delivered one. Without it the span runs
 from the first observation to one time unit after the last. A span that does
 not hold the observations is refused with an error naming the file, and a key
 of the file other than `kind`, `source`, `intervals`, `gaps` and `span` is
-ignored with a warning that names it.
+ignored with a warning that names it. The file is type-checked: `intervals`
+must hold pairs of integers, `start` and `stop` of a `[[gaps]]` table must be
+integers, and `kind` and `source` strings; anything else is refused with an
+error naming the file, the key and the value.
 
-`[gaps].detect` states how the record is complete outside its gaps. With
-`"cadence"` a silence longer than the cadence is unobserved time; with the
+`[gaps].detect` states how the record is complete outside its gaps, and the
+bounds of the waits rest on that completeness alone: the record holds every
+sample of the source outside its gaps. With `"cadence"` the configuration
+asserts that a silence whose ends are at most the cadence apart hides no
+sample; a silence whose ends lie further apart is detected as a gap. With the
 cadence equal to the step this describes a regularly sampled record whose
-every missing sample is a gap. With `"none"` the record is complete outside
-the declared gaps: an event-driven record, or a sampled record whose every
-loss is declared. The bounds of the waits rest on this statement: a sample
-lost outside the declared gaps of such a record is taken as an instant at
-which nothing was to be observed, and a wait across it counts as exact. Rows
-of the input that hold no value and lie outside the declared gaps contradict
-the statement, and the run warns of their number; with a declared step it also
-logs how many instants of the lattice outside the declared gaps hold no
-observation, which is how a sample lost without a row shows. On an
-event-driven record a
-detected gap is an inference from silence whose start follows the last event,
-so the cadence is chosen above the longest silence of the observed time, or
-detection is set to `"none"`.
+every missing sample is a gap. With `"none"` nothing is detected and the
+record is taken as complete outside the declared gaps: an event-driven record,
+or a sampled record whose every loss is declared. A sample lost outside the
+gaps of such a record is taken as an instant at which nothing was to be
+observed, and a wait across it counts as exact. Under `"none"` a row of the
+input that holds no value and lies outside the declared gaps is no gap: it
+contradicts the statement, and the run warns of the number of such rows; with
+a declared step it also logs how many instants of the lattice outside the
+declared gaps hold no observation, which is how a sample lost without a row
+shows. On an event-driven record a detected gap is an inference from silence
+whose start follows the last event, so detection is set to `"none"`, or the
+cadence is chosen at or above the largest spacing of the ends of a silence of
+the observed time ([Producers](@ref)).
 
 ## Choosing `digits`
 
@@ -240,7 +264,7 @@ whereas the choices of the sections are read in any letter case.
 | `op` | Parameters | Effect |
 |---|---|---|
 | `select_range` | `from`, `to` | keep the rows with time (or index) in `[from, to]`, `from <= to` |
-| `exclude_intervals` | `intervals = [[a, b], ...]`, `splice = true` | remove the rows in `[a, b)`, with integers `a < b` in the time unit of the series and intervals that may touch but not overlap; with `splice` the time axis closes over the cut, otherwise the rows become missing (a recorded gap) |
+| `exclude_intervals` | `intervals = [[a, b], ...]`, `splice = true` | remove the rows in `[a, b)`, with integers `a < b` in the time unit of the series and intervals that may touch but not overlap; with `splice` the time axis closes over the cut, otherwise the rows become missing values, a gap where detection finds their silence and none under `detect = "none"` |
 | `round` | `digits` | round the values to `digits` decimals (the original analysis rounded before detrending) |
 | `trailing_mean_fluctuations` | `window`, `denominator = "mean"`, `offset = "none"`, `on_nonpositive = "error"` | deviation from the mean of the previous `window` observations. `denominator = "mean"` gives the percentage fluctuation of the papers, `"scale"` divides by the standard deviation of the deviations, `"none"` keeps data units. `offset = "auto"` shifts a series whose minimum is below 1 so that its minimum becomes 1 before a `"mean"` computation (the papers' rule) and leaves any other series unchanged; a number is added as given. `on_nonpositive = "missing"` records a non-positive trailing mean as a missing observation instead of aborting |
 | `log_returns` | | `100 log(x_k / x_{k-1})` |
@@ -259,8 +283,11 @@ resolve the typical one-step move, about 0.03 % between consecutive BTC
 minute closes: three to four decimals, or `digits = "auto"`.
 
 Pruning discards a measurement as invalid. With `splice = false` (the
-default) the value becomes missing and its slot remains, so the time passed
-and the cut is a recorded gap. The 2024 code did the same, its time column
+default) the value becomes missing and its slot remains, so the time passed;
+detection at the cadence of the step records the cut as a gap, whereas under
+`detect = "none"` it is no gap, the record being taken as complete outside the
+declarations, and the run warns of the rows without a value. The 2024 code did
+the same, its time column
 keeping the original row indices, and the published results rest on this
 treatment. With `splice = true` the row and its slot are deleted and the clock
 closes over it. After every step the observed values must be finite; a

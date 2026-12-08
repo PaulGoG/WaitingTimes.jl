@@ -44,6 +44,7 @@ classify
 admissible_starts
 class_counts
 class_totals
+candidate_indices
 WaitingTimes.with_step
 WaitingTimes.sampling_step
 WaitingTimes.record_length
