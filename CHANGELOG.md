@@ -7,7 +7,8 @@ Keep a Changelog and the project adheres to Semantic Versioning.
 
 Ticks at powers of ten are labelled in one font, and the density of the
 logarithmic threshold grid is named `points_per_power_of_ten`. The earlier
-names remain, deprecated: nothing breaks, and no stored collection changes.
+names remain, deprecated: configurations that write them and code that reads
+them keep working, and no stored collection changes.
 
 ### Added
 
@@ -27,7 +28,9 @@ names remain, deprecated: nothing breaks, and no stored collection changes.
   name is read with a warning. A configuration that gives both names is
   refused, also when one comes from its `base_config`: the two files must use
   the same name. `Settings.points_per_decade` reads the renamed field with a
-  deprecation warning.
+  deprecation warning; the field itself carries the new name, which is the
+  one `fieldnames`, `getfield`, `hasproperty` and the keyword constructor of
+  `Settings` know.
 
 ### Fixed
 

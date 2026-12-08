@@ -134,7 +134,7 @@ function Base.getproperty(settings::Settings, name::Symbol)
     if name === :points_per_decade
         Base.depwarn(
             "`Settings.points_per_decade` is deprecated, use `points_per_power_of_ten`",
-            :points_per_decade)
+            :getproperty)
         return getfield(settings, :points_per_power_of_ten)
     end
     return getfield(settings, name)

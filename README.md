@@ -70,7 +70,7 @@ julia scripts/prepare.jl --config configs/geisenheim_wind.toml                 #
 julia --threads=auto scripts/validate.jl --config configs/quickstart.toml      # configured kernel against the reference kernel
 julia --threads=auto scripts/crosscheck.jl --config configs/quickstart.toml    # every kernel against the reference kernel, index by index
 julia scripts/lineage.jl data/<collection>                                     # provenance chain
-julia --threads=auto test/runtests.jl                                          # test suite
+julia --depwarn=yes --threads=auto test/runtests.jl                            # test suite, as Pkg.test runs it
 julia --threads=auto bench/run_benchmarks.jl                                   # kernel benchmarks
 julia --threads=auto test/device/runtests.jl                                   # opt-in GPU tests (oneAPI)
 julia docs/make.jl                                                             # documentation site into docs/build/

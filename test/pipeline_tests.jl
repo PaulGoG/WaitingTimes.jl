@@ -22,7 +22,7 @@ using CSV: CSV
 using DataFrames: DataFrame, nrow
 using Dates: DateTime
 using TOML: TOML
-using Logging: Warn
+using Logging: NullLogger, Warn, with_logger
 using Statistics: std
 import Distributions
 using CairoMakie: CairoMakie
@@ -215,14 +215,15 @@ end
         @test threshold_list(earlier, s) == ts
         @test_throws ArgumentError load_settings(write_config(D("thresholds" =>
             merge(log_grid, D("points_per_decade" => 3, "points_per_power_of_ten" => 3)))))
-        @test_throws ArgumentError load_settings(write_config(D("thresholds" =>
-            merge(log_grid, D("points_per_power_of_ten" => 0)))))
+        # a value out of bounds is refused under the name the configuration wrote
+        @test_throws "[thresholds] points_per_power_of_ten = 0" load_settings(write_config(D(
+            "thresholds" => merge(log_grid, D("points_per_power_of_ten" => 0)))))
         @test_logs (:warn, r"points_per_power_of_ten is ignored under mode") match_mode=:any load_settings(
             write_config(D("thresholds" => D("points_per_power_of_ten" => 3))))
         @test_logs (:warn, r"points_per_decade is ignored under mode") match_mode=:any load_settings(
             write_config(D("thresholds" => D("points_per_decade" => 3))))
-        @test_throws ArgumentError load_settings(write_config(D("thresholds" =>
-            merge(log_grid, D("points_per_decade" => 0)))))
+        @test_throws "[thresholds] points_per_decade = 0" load_settings(write_config(D(
+            "thresholds" => merge(log_grid, D("points_per_decade" => 0)))))
         # neither name: ten points per power of ten, 31 thresholds from 0.001 to 1
         default_grid = load_settings(write_config(D("thresholds" => log_grid)))
         @test default_grid.points_per_power_of_ten == 10
@@ -761,10 +762,24 @@ end
     # ticks at powers of ten: the exponent is a superscript of the label's own font, and
     # every character of every label has a glyph in the text font of the theme
     rich, superscript = CairoMakie.rich, CairoMakie.superscript
-    @test WaitingTimes.power_of_ten_ticks(-1, 2) == ([0.1, 1.0, 10.0, 100.0],
+    # Rich-text labels are compared part by part: Makie compares two `RichText` values by
+    # content only since 0.24.8, and by identity before.
+    same_label(a::AbstractString, b::AbstractString) = a == b
+    function same_label(a, b)
+        a isa CairoMakie.Makie.RichText && b isa CairoMakie.Makie.RichText || return false
+        return a.type === b.type && a.attributes == b.attributes &&
+               length(a.children) == length(b.children) &&
+               all(map(same_label, a.children, b.children))
+    end
+    positions, labels = WaitingTimes.power_of_ten_ticks(-1, 2)
+    @test positions == [0.1, 1.0, 10.0, 100.0]
+    @test labels isa Vector{CairoMakie.Makie.RichText} && length(labels) == 4
+    @test all(map(same_label, labels,
         [rich("10", superscript("−1")), rich("1"),
-            rich("10"), rich("10", superscript("2"))])
-    @test WaitingTimes.power_of_ten_ticks(-12, -12)[2] == [rich("10", superscript("−12"))]
+            rich("10"), rich("10", superscript("2"))]))
+    @test !same_label(labels[1], rich("10", "−1")) && !same_label(labels[1], "10⁻¹")
+    @test same_label(only(WaitingTimes.power_of_ten_ticks(-12, -12)[2]),
+        rich("10", superscript("−12")))
     @test_throws ArgumentError WaitingTimes.power_of_ten_ticks(2, 1)
     text_font = CairoMakie.Makie.to_font(
         CairoMakie.Makie.to_value(WaitingTimes.figure_theme().fonts.regular))
@@ -772,7 +787,11 @@ end
     @test all(has_glyph, join(String.(WaitingTimes.power_of_ten_ticks(-9, 9)[2])))
     # the deprecated name keeps its labels as strings in Unicode superscript characters
     old_ticks, old_labels = @test_deprecated WaitingTimes.decade_ticks(-9, 9)
-    @test old_ticks == 10.0 .^ (-9:9) && old_labels[9:12] == ["10⁻¹", "1", "10", "10²"]
+    @test old_ticks == 10.0 .^ (-9:9)
+    @test old_labels == ["10⁻⁹", "10⁻⁸", "10⁻⁷", "10⁻⁶", "10⁻⁵", "10⁻⁴", "10⁻³", "10⁻²",
+        "10⁻¹", "1", "10", "10²", "10³", "10⁴", "10⁵", "10⁶", "10⁷", "10⁸", "10⁹"]
+    @test_throws ArgumentError with_logger(
+        () -> WaitingTimes.decade_ticks(2, 1), NullLogger())
     # outline colour: same hue and opacity, value scaled by the factor (HSV from Colors)
     Colors = CairoMakie.Makie.Colors
     # the last two have no zero channel, so their saturation is below 1 and tested
