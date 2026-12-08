@@ -3,7 +3,11 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
-## [Unreleased]
+## [0.10.1] - 2026-12-08
+
+Ticks at powers of ten are labelled in one font, and the density of the
+logarithmic threshold grid is named `points_per_power_of_ten`. The earlier
+names remain, deprecated: nothing breaks, and no stored collection changes.
 
 ### Added
 
