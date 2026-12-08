@@ -159,6 +159,12 @@
         @test_throws ArgumentError QuantizedSeries([0, 0], [0, 10], 0; span = (false, 11))
         @test_throws ArgumentError detect_gaps([0, 10], 3; step = true)
         @test_throws ArgumentError QuantizedSeries([0.0, 1.0], 0; times = Bool[false, true])
+        @test_throws ArgumentError QuantizedSeries([0.0, 1.0], 0;
+            times = Integer[false, true])
+        # a float too large to hold every integer may stand for another one
+        wide = QuantizedSeries([0, 0], [0, 2 * 10^18], 0)
+        @test_throws ArgumentError declare_gaps(wide, [(1.0e18, 1.5e18)])
+        @test declare_gaps(wide, [(10^18, 15 * 10^17)]).gaps == [(10^18, 15 * 10^17)]
         timed = raw_from([0.0, 1.0]; times = [0, 10], unit = :second)
         @test_throws ArgumentError quantized_series(timed, 0; step = true)
         @test_throws ArgumentError quantized_series(timed, 0; span = (false, 11))

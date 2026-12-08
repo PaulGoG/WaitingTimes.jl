@@ -781,9 +781,9 @@
                 held = [e for e in entries if m.start <= e.start && e.stop <= m.stop]
                 parts(m) == union(parts.(held)...) &&
                     (length(held) == 1 ? m.source == only(held).source :
-                     filter(!isempty, split(m.source, ';')) ==
-                     sort!(unique!(filter!(!isempty,
-                        vcat((split(e.source, ';') for e in held)...)))))
+                     m.source == join(
+                        sort!(unique!(filter!(!isempty,
+                            vcat((split(e.source, ';') for e in held)...)))), ';'))
             end
         end
     end

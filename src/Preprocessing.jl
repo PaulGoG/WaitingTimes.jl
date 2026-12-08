@@ -15,7 +15,8 @@ using Statistics: mean, median, quantile, std
 using ..WaitingTimes: MAX_DIGITS, GRID_TOLERANCE, AbstractSearch, GapEntry,
                       PreparationRecord,
                       QuantizedSeries, SegmentTreeSearch, TIME_UNITS, Threshold,
-                      check_digits, declared_entries, detect_gaps, merge_gaps, stretches,
+                      check_digits, declared_entries, detect_gaps, is_whole, merge_gaps,
+                      stretches,
                       empirical_distribution, ks_distance, narrow_integer, on_grid,
                       quantize, threshold, waiting_times, with_step
 using ..Provenance: file_sha256, read_toml
@@ -1021,8 +1022,7 @@ integer or lies outside `Int64` is refused with an `ArgumentError` naming the
 argument `name` and the value.
 """
 function int64_argument(x, name::AbstractString)
-    (x isa Real && !(x isa Bool) && isinteger(x)) ||
-        throw(ArgumentError("$name must be an integer, got $(repr(x))"))
+    is_whole(x) || throw(ArgumentError("$name must be an integer, got $(repr(x))"))
     typemin(Int64) <= x <= typemax(Int64) ||
         throw(ArgumentError("$name = $x lies outside Int64"))
     return Int64(x)
@@ -1048,10 +1048,11 @@ lattice instants outside the declared gaps that hold no observation and no row
 is logged as well, when it is not zero. `cadence` defaults to the
 step when one is declared, else to 1. `step` and `span` declare the sampling step and the observation span of
 the series (see [`QuantizedSeries`](@ref WaitingTimes.QuantizedSeries)), in its
-time unit. `step`, the bounds of `span` and those of the `declared` intervals
-are compared in their own type and refused with an `ArgumentError` naming the
-argument when they are not integers within `Int64`; a step below 1 is refused
-as well. With `narrow = true` the values are stored as `Int32` when they fit
+time unit. `step` and the bounds of `span` are integers, by the type of the
+keywords; the bounds of the `declared` intervals may be whole numbers of any
+real type. Each is compared in its own type and refused with an `ArgumentError`
+naming the argument when it is a `Bool` or lies outside `Int64`, a declared
+bound also when it is not a whole number; a step below 1 is refused as well. With `narrow = true` the values are stored as `Int32` when they fit
 ([`narrow_integer`](@ref WaitingTimes.narrow_integer)). The record gains a
 `quantize` step and, with declared intervals, a `declare_gaps` step.
 """

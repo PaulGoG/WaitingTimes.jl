@@ -183,9 +183,9 @@ declared.
 """
 function read_gap_file(path::AbstractString)
     # free text is not inferred; older tables lack the two columns, so only those
-    # the header names are pinned
-    header = split(readline(path), ',')
-    pinned = Dict(Symbol(c) => String for c in ("kind", "source") if c in header)
+    # the table has are pinned, under the names CSV.jl itself reads from the header
+    header = CSV.File(path; limit = 1).names
+    pinned = Dict(c => String for c in (:kind, :source) if c in header)
     table = CSV.read(path, DataFrame; types = pinned, CSV_READ_TYPES...)
     n = nrow(table)
     starts = n == 0 ? Int64[] : Vector{Int64}(table.start)

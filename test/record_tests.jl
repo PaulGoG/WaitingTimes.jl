@@ -133,7 +133,8 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
     @testset "A joined kind stored out of order is read in canonical form" begin
         # versions before 0.10 stored a joined kind as it was declared
         for (stored, canonical) in ("hole+session" => "session+hole", "hole+hole" => "hole",
-            "detected+hole" => "hole", "session+hole" => "session+hole")
+            "detected+hole" => "hole", "session+hole" => "session+hole",
+            "detected+detected" => "declared")
             mktempdir() do dir
                 inputs(dir)
                 made = generate(load_settings(config(dir, "a"; declared = "hole.toml"))).dir

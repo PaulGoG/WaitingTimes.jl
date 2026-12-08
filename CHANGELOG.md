@@ -68,8 +68,9 @@ declarations (provenance schema 7). Every entry under Changed is breaking.
   counts; the one-argument method is removed.
 - Provenance schema 7 (`waitingtimes-provenance/7`). Identifiers are unchanged.
   A collection of schema 6 or earlier is read as written and is not extended
-  (a joined kind that such a collection stores out of order is read in its
-  canonical form);
+  (a joined kind that such a collection stores out of order, with a repeated
+  part or with `detected` among its parts is read in canonical form,
+  `hole+session` as `session+hole` and `detected+hole` as `hole`);
   functions evaluated on its loaded series (`classify`, `admissible_starts`,
   `censoring_counts`) follow the rules of this version.
 - `describe` takes the share of gaps over the span of the model, `[t_1, t_N + 1)`

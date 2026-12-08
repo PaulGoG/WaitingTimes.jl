@@ -229,22 +229,31 @@ end
 """
 Canonical form of a gap kind read from a collection: its distinct `+`-joined
 parts in the order [`check_gap_kind`](@ref) requires, `detected` dropped from a
-joined kind. Versions before 0.10 stored a joined kind as it was declared and
-treated every kind but the single `detected` as a declaration. A kind with a
-part that is no kind at all is returned as it is, for `check_gap_kind` to
-refuse.
+joined kind (`"detected+hole"` as `"hole"`, and a join of `detected` alone as
+`"declared"`). Versions before 0.10 stored a joined kind as it was declared and
+treated every kind but the single `detected` as a declaration, which the
+canonical form keeps. A kind with a part that is no kind at all is returned as
+it is, for `check_gap_kind` to refuse.
 """
 function canonical_kind(kind::AbstractString)
     parts = unique!(String.(split(kind, '+')))
     all(p -> p in GAP_KINDS || p == "unknown", parts) || return String(kind)
-    length(parts) == 1 && return only(parts)
+    kind == "detected" && return "detected"
     filter!(!=("detected"), parts)
+    isempty(parts) && return "declared"
     rank(p) = something(findfirst(==(p), reverse(GAP_KINDS)), length(GAP_KINDS) + 1)
     return join(sort!(parts; by = rank), '+')
 end
 
-"a whole number other than a `Bool`: an integer, or a real with an integer value"
-is_whole(x) = x isa Real && !(x isa Bool) && isinteger(x)
+"""
+A whole number other than a `Bool`: an integer, or a real with an integer
+value. A float beyond the range in which its type holds every integer
+(`maxintfloat`) is none: it may stand for another integer than the one meant.
+"""
+function is_whole(x)
+    (x isa Real && !(x isa Bool) && isinteger(x)) || return false
+    return !(x isa AbstractFloat) || abs(x) <= maxintfloat(typeof(x))
+end
 
 """
 Sampling step `step` converted to the time type `Tt`. A step that is not a
@@ -369,10 +378,10 @@ function QuantizedSeries(x::AbstractVector{<:Union{Missing, Real}}, digits::Inte
     else
         length(times) == length(x) ||
             throw(DimensionMismatch("times ($(length(times))) and values ($(length(x))) differ in length"))
-        eltype(times) === Bool && throw(ArgumentError(
+        t_observed = times[observed]
+        any(x_t -> x_t isa Bool, t_observed) && throw(ArgumentError(
             "times must be integers other than Bool, got Bool times",
         ))
-        t_observed = times[observed]
         for x_t in t_observed
             typemin(Int64) <= x_t <= typemax(Int64) || throw(ArgumentError(
                 "the time $x_t lies outside Int64, the time type of the series",
