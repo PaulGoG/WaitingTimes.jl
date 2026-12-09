@@ -897,10 +897,15 @@ end
         first_session = generate(load_settings(config("[0.5]\n" * output)))
         loaded = WaitingTimes.Storage.load_series(load_collection(first_session.dir))
         @test eltype(loaded.values) == Int32
+        @test loaded == small && loaded.record == small.record
         extended = generate(load_settings(config("[0.5, 15.0]\n" * output)))
         @test extended.id == first_session.id && extended.computed == ["15.00000000"]
         loaded = WaitingTimes.Storage.load_series(load_collection(extended.dir))
         @test eltype(loaded.values) == Int64
+        # equal by value to the series of both sessions; the stored record is that of
+        # the first, whose quantize step states the narrow value type
+        @test loaded == small && loaded == large && small == large
+        @test loaded.record == small.record && loaded.record != large.record
         @test waiting_times(loaded, "15.00000000", NaiveSearch()) == [1, 0, 1, 0, 0]
     end
 end

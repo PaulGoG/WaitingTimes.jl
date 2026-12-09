@@ -36,6 +36,9 @@ float(::Threshold)
 QuantizedSeries
 PreparationRecord
 PreparationStep
+==(::QuantizedSeries, ::QuantizedSeries)
+==(::PreparationRecord, ::PreparationRecord)
+==(::PreparationStep, ::PreparationStep)
 detect_gaps
 declare_gaps
 WaitingTimes.GAP_KINDS

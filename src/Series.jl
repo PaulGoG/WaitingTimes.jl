@@ -415,6 +415,29 @@ Base.length(s::QuantizedSeries) = length(s.values)
 """
 $(TYPEDSIGNATURES)
 
+Two series are equal when they hold the same observations and declarations:
+values, times, gaps with their kinds and sources, digits, time unit, epoch,
+declared sampling step and declared observation span. Integers are compared by
+value, so that two series with different value or time types can be equal. The
+preparation record is provenance and takes no part in the comparison: compare
+`a.record == b.record` for it. `hash` follows the same fields.
+"""
+function Base.:(==)(a::QuantizedSeries, b::QuantizedSeries)
+    return a.digits == b.digits && a.time_unit === b.time_unit && a.epoch == b.epoch &&
+           a.step == b.step && a.span == b.span && a.values == b.values &&
+           a.times == b.times && a.gaps == b.gaps && a.gap_kinds == b.gap_kinds &&
+           a.gap_sources == b.gap_sources
+end
+function Base.hash(s::QuantizedSeries, h::UInt)
+    return hash(
+        (s.values, s.times, s.gaps, s.gap_kinds, s.gap_sources, s.digits, s.time_unit,
+            s.epoch, s.step, s.span),
+        h)
+end
+
+"""
+$(TYPEDSIGNATURES)
+
 Elapsed time between the first and the last observation, in the time unit of
 `s`.
 """

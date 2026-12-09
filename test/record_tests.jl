@@ -105,6 +105,17 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             @test two.id == one.id && two.computed == ["2"]
             # the stored gap table is that of the first session
             @test load_series(load_collection(one.dir)).gap_sources == ["first.toml"]
+            # the restored series equals that of the first session; that of the second
+            # differs from it in the gap source alone
+            restored = load_series(load_collection(one.dir))
+            first_series = prepare(load_settings(config(dir, "a"; declared = "first.toml"))).series
+            copy_series = prepare(load_settings(config(dir, "b"; declared = "copy.toml",
+                values = [1.0, 2.0]))).series
+            @test restored == first_series && restored.record == first_series.record
+            @test restored != copy_series && copy_series.gap_sources == ["copy.toml"]
+            @test all(getfield(restored, f) == getfield(copy_series, f)
+            for f in (:values, :times, :gaps, :gap_kinds, :digits, :time_unit, :epoch,
+                :step, :span))
             # the index axis: a second session reads back what the first stored
             first_index = generate(load_settings(config(dir, "i"; declared = "first.toml",
                 axis = "index", root = "index")))

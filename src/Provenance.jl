@@ -639,4 +639,38 @@ function dict_to_record(d::AbstractDict)
     return record
 end
 
+"stored form of a preparation step: its operation name, and its parameters and summary as `toml_ready` writes them"
+function stored_form(step::PreparationStep)
+    return (String(step.op), toml_ready(step.parameters), toml_ready(step.summary))
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Two preparation steps are equal when their stored forms agree, the form a
+collection keeps in `metadata.toml`: a symbol is its name, a tuple a vector and
+`nothing` the empty string, so that a step equals itself as read back from a
+collection. Numbers are compared with `isequal`: `NaN` equals `NaN`, `0.0`
+differs from `-0.0`, and an integer equals the float of the same value. `hash`
+follows the stored form.
+"""
+function Base.:(==)(a::PreparationStep, b::PreparationStep)
+    return isequal(stored_form(a), stored_form(b))
+end
+Base.hash(step::PreparationStep, h::UInt) = hash(stored_form(step), h)
+
+"""
+$(TYPEDSIGNATURES)
+
+Two preparation records are equal when their sources, source hashes and steps
+agree, each step in its stored form (`==` of [`PreparationStep`](@ref)).
+"""
+function Base.:(==)(a::PreparationRecord, b::PreparationRecord)
+    return a.source == b.source && a.source_sha256 == b.source_sha256 &&
+           a.steps == b.steps
+end
+function Base.hash(record::PreparationRecord, h::UInt)
+    return hash((record.source, record.source_sha256, record.steps), h)
+end
+
 end # module

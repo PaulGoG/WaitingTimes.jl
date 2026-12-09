@@ -309,6 +309,83 @@ end
     end
 end
 
+@testset "Equality of series and preparation records" begin
+    values = Int64[3, 1, 4, 1, 5]
+    times = Int64[10, 20, 30, 60, 70]
+    defaults = (; gaps = [(40, 50)], gap_kinds = ["hole"], gap_sources = ["holes.csv"],
+        time_unit = :second, epoch = DateTime(2026), step = 10, span = (0, 100))
+    function build(; values = values, times = times, digits = 2, kwargs...)
+        QuantizedSeries(values, times, digits; merge(defaults, kwargs)...)
+    end
+    a, b = build(), build()
+    # two constructions share no vector, and compare by content
+    @test a !== b && a == b && isequal(a, b) && hash(a) == hash(b)
+    @test length(Set([a, b])) == 1 && Dict(a => 1)[b] == 1
+    # every field of the observations and of the declarations takes part
+    @test a != build(values = Int64[3, 1, 4, 1, 6])
+    @test a != build(times = Int64[10, 20, 30, 60, 80])
+    @test a != build(digits = 3)
+    @test a != build(gaps = [(40, 60)])
+    @test a != build(gaps = Tuple{Int64, Int64}[], gap_kinds = String[],
+        gap_sources = String[])
+    @test a != build(gap_kinds = ["gap"])
+    @test a != build(gap_sources = ["masks/gaps.csv"])
+    @test a != build(time_unit = :minute)
+    @test a != build(epoch = DateTime(2027)) && a != build(epoch = nothing)
+    @test a != build(step = 5) && a != build(step = nothing)
+    @test a != build(span = (0, 110)) && a != build(span = nothing)
+    # integers by value, whatever the value and time types
+    narrow = QuantizedSeries(Int32.(values), Int32.(times), 2;
+        merge(defaults, (; gaps = [(Int32(40), Int32(50))]))...)
+    @test narrow isa QuantizedSeries{Int32, Int32} && a isa QuantizedSeries{Int64, Int64}
+    @test a == narrow && narrow == a && hash(a) == hash(narrow)
+    # the preparation record takes no part
+    recorded = build(record = with_step(PreparationRecord("source.csv"), :round,
+        Dict("digits" => 2), Dict("n_rows" => 5)))
+    @test a == recorded && hash(a) == hash(recorded) && a.record != recorded.record
+    x = Union{Missing, Float64}[1.0, missing, 2.5, 3.0]
+    p, q = QuantizedSeries(x, 1), QuantizedSeries(x, 1; narrow = false)
+    @test QuantizedSeries(x, 1) == p && QuantizedSeries(x, 1).record == p.record
+    @test eltype(p.values) == Int32 && eltype(q.values) == Int64
+    @test p == q && hash(p) == hash(q) && p.record != q.record
+    @test p != QuantizedSeries(Union{Missing, Float64}[1.0, missing, 2.5, 3.5], 1)
+
+    # a preparation step in its stored form: what a collection reads back equals
+    # what was written
+    function step(parameters, summary = Dict{String, Any}(); op = :quantize)
+        PreparationStep(op, Dict{String, Any}(parameters), Dict{String, Any}(summary))
+    end
+    same(u, v) = u == v && v == u && isequal(u, v) && hash(u) == hash(v)
+    @test same(step(Dict("cadence" => nothing)), step(Dict("cadence" => "")))
+    @test same(step(Dict("policy" => :first)), step(Dict("policy" => "first")))
+    @test same(step(Dict("span" => (0, 100))), step(Dict("span" => [0, 100])))
+    @test same(step(Dict("n" => Int32(7))), step(Dict("n" => 7)))
+    @test same(step(Dict("x" => 1)), step(Dict("x" => 1.0)))
+    @test same(step(Dict("ks" => NaN)), step(Dict("ks" => NaN)))
+    @test same(step(Dict("nested" => Dict(:a => (1, :b)))),
+        step(Dict("nested" => Dict("a" => Any[1, "b"]))))
+    @test step(Dict("x" => 0.0)) != step(Dict("x" => -0.0))
+    @test step(Dict("a" => 1)) != step(Dict("a" => 2))
+    @test step(Dict("a" => 1)) != step(Dict("b" => 1))
+    @test step(Dict("a" => 1)) != step(Dict("a" => 1, "b" => 2))
+    @test step(Dict("a" => 1)) != step(Dict("a" => 1); op = :round)
+    @test step(Dict("a" => 1), Dict("n" => 1)) != step(Dict("a" => 1), Dict("n" => 2))
+    @test step(Dict("a" => 1), Dict("n" => 1)) != step(Dict("a" => 1))
+
+    function record(source = "x.csv", sha = "ab")
+        with_step(PreparationRecord(source; sha256 = sha), :quantize,
+            Dict("cadence" => nothing, "digits" => 2), Dict("n_rows" => 5, "ks" => NaN))
+    end
+    @test record() !== record() && same(record(), record())
+    @test record() != record("y.csv") && record() != record("x.csv", "cd")
+    @test record() != with_step(record(), :round, Dict("digits" => 1), Dict())
+    @test same(PreparationRecord(), PreparationRecord())
+    # through TOML, as metadata.toml holds it
+    written = sprint(io -> TOML.print(io, WT.Provenance.record_to_dict(record())))
+    stored = WT.Provenance.dict_to_record(TOML.parse(written))
+    @test stored.steps[1].parameters["cadence"] == "" && same(stored, record())
+end
+
 @testset "Series round trip, record purity, summaries" begin
     mktempdir() do dir
         x = Union{Missing, Float64}[1.5, 2.25, missing, 3.0, 2.0, 4.5]
@@ -334,6 +411,19 @@ end
         @test loaded.record.source == s.record.source &&
               loaded.record.source_sha256 == s.record.source_sha256 &&
               [st.op for st in loaded.record.steps] == [st.op for st in s.record.steps]
+        @test loaded == s && hash(loaded) == hash(s) && loaded.record == s.record
+        # without cadence detection the record holds a `nothing`, stored as ""
+        cfg["gaps"] = Dict("detect" => "none")
+        cfg["output"]["root"] = joinpath(dir, "undetected")
+        open(io -> TOML.print(io, cfg), path, "w")
+        undetected = with_logger(NullLogger()) do
+            prepare(load_settings(path)).series,
+            load_series(load_collection(run_pipeline(path).dir))
+        end
+        @test undetected[1].record.steps[end].parameters["cadence"] === nothing &&
+              undetected[2].record.steps[end].parameters["cadence"] == ""
+        @test undetected[2] == undetected[1] && undetected[2].record == undetected[1].record
+        @test undetected[1] != s
     end
 
     record = PreparationRecord("source")

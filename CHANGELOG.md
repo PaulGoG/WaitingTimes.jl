@@ -3,6 +3,41 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
+## [0.10.2] - 2026-12-09
+
+Series and preparation records compare by content. No stored collection and
+no computed result changes.
+
+### Added
+
+- `==` and `hash` of `QuantizedSeries`. Two series are equal when their values,
+  times, gaps with kinds and sources, digits, time unit, epoch, declared
+  sampling step and declared observation span agree. Integers are compared by
+  value, whatever the value and time types of the two series, and the
+  preparation record takes no part. A `Set`, or the keys of a `Dict`, now hold
+  one of several equal series.
+- `==` and `hash` of `PreparationStep` and `PreparationRecord`, on the stored
+  form of a step: the form `metadata.toml` holds, in which a symbol is its
+  name, a tuple a vector and `nothing` the empty string, with numbers compared
+  by `isequal`. A record read back from a collection equals the one that was
+  written.
+
+### Fixed
+
+- Two series with the same content compared unequal, and so did two
+  preparation records: the types had no `==` of their own, and the fallback
+  compares their vectors and dictionaries by identity. `load_series` described
+  its result as equal to the series the collection was computed from, which no
+  comparison returned. `load_series(c) == s` now holds for the series `s` of
+  the session that created the collection, and for the series of a later
+  session unless its gap sources differ from the stored ones.
+- The docstring of `load_series` says which session wrote what it restores:
+  the series and the preparation record are those of the session that created
+  the collection. A session that extends a collection past the `Int32`
+  headroom prepares its series with `Int64` values and says so in the
+  `quantize` step of its own record; the stored record stays that of the first
+  session.
+
 ## [0.10.1] - 2026-12-08
 
 Ticks at powers of ten are labelled in one font, and the density of the
