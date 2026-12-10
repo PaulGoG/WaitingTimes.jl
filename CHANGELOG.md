@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
-## [0.10.2] - 2026-12-09
+## [0.10.2] - 2026-12-10
 
 Series and preparation records compare by content. No computed result
 changes, and no stored collection apart from the `[series]` metadata of one
