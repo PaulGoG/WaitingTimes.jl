@@ -166,6 +166,94 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
         end
     end
 
+    @testset "A stored series without its metadata is refused" begin
+        mktempdir() do dir
+            inputs(dir)
+            made = generate(load_settings(config(dir, "a"; declared = "hole.toml"))).dir
+            wider() = generate(load_settings(config(dir, "b"; declared = "hole.toml",
+                values = [1.0, 2.0])))
+            listing() = sort!([relpath(joinpath(root, file), made)
+                               for (root, _, files) in walkdir(made) for file in files])
+            aside = joinpath(dir, "metadata.toml")
+            mv(joinpath(made, "metadata.toml"), aside)
+            before = listing()
+            log = read(joinpath(made, "run.log"), String)
+            @test occursin("no metadata.toml", message(wider))
+            # refused before anything in the directory changes, its log included
+            @test listing() == before && read(joinpath(made, "run.log"), String) == log
+            # distributions alone make a stored series
+            rm(joinpath(made, "series.toml"))
+            @test occursin("no metadata.toml", message(wider))
+            @test listing() == filter(!=("series.toml"), before)
+            # with the file back the collection is extended
+            mv(aside, joinpath(made, "metadata.toml"))
+            @test wider().computed == ["2"]
+        end
+        # the files of a session that stored nothing are no collection yet
+        mktempdir() do dir
+            inputs(dir)
+            made = generate(load_settings(config(dir, "a"))).dir
+            for file in ("metadata.toml", "series.toml", "index.toml", "summary.csv")
+                rm(joinpath(made, file))
+            end
+            foreach(f -> rm(joinpath(made, "distributions", f)),
+                readdir(joinpath(made, "distributions")))
+            again = generate(load_settings(config(dir, "a")))
+            @test again.dir == made && again.computed == ["1"]
+            @test load_series(load_collection(made)) ==
+                  prepare(load_settings(config(dir, "a"))).series
+        end
+    end
+
+    @testset "One series file per collection" begin
+        series_files(dir) = filter(startswith("series"), readdir(dir))
+        # a session that stopped after its series file and before series.toml, then a
+        # session with the other format: the file of the first is set aside
+        mktempdir() do dir
+            inputs(dir)
+            arrow = config(dir, "a"; declared = "hole.toml")
+            rewrite(t -> t["output"]["format"] = "arrow", arrow)
+            one = generate(load_settings(arrow))
+            @test series_files(one.dir) == ["series.arrow", "series.toml"]
+            for file in ("series.toml", "index.toml", "summary.csv")
+                rm(joinpath(one.dir, file))
+            end
+            foreach(f -> rm(joinpath(one.dir, "distributions", f)),
+                readdir(joinpath(one.dir, "distributions")))
+            csv = config(dir, "b"; declared = "hole.toml")
+            two = generate(load_settings(csv))
+            @test two.id == one.id && two.computed == ["1"]
+            @test series_files(two.dir) == ["series#1.arrow", "series.csv", "series.toml"]
+            @test load_series(load_collection(two.dir)) ==
+                  prepare(load_settings(csv)).series
+        end
+        mktempdir() do dir
+            s = QuantizedSeries([1, 2, 3], [0, 5, 10], 0)
+            write_series_files(dir, s, :arrow)
+            write_series_files(dir, s, :csv)
+            @test series_files(dir) == ["series#1.arrow", "series.csv"]
+            # the smallest free number, as for a partition
+            write_series_files(dir, s, :arrow)
+            write_series_files(dir, s, :csv)
+            @test series_files(dir) ==
+                  ["series#1.arrow", "series#1.csv", "series#2.arrow", "series.csv"]
+            # two series files, as a version before 0.10.3 could leave them: read when
+            # they agree, refused when they differ in values or in times
+            elsewhere = mktempdir()
+            twin(other) = cp(write_series_files(elsewhere, other, :arrow),
+                joinpath(dir, "series.arrow"); force = true)
+            twin(s)
+            @test read_series_files(dir, 0, :sample) == s
+            for other in (QuantizedSeries([1, 2, 4], [0, 5, 10], 0),
+                QuantizedSeries([1, 2, 3], [0, 5, 15], 0))
+                twin(other)
+                refusal = message(() -> read_series_files(dir, 0, :sample))
+                @test occursin("series.arrow and series.csv", refusal) &&
+                      occursin("differ", refusal)
+            end
+        end
+    end
+
     @testset "Gap sources and kinds are read back as text" begin
         for source in ("2024", "2026-12-05", "true", "1e5")
             mktempdir() do dir

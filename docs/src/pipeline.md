@@ -156,10 +156,15 @@ files of one threshold are written, leaves those files out of the index; the
 next run computes that threshold again and backs up the files it finds in their
 place. An overwrite session that stops also leaves out the thresholds it has
 not written again yet: their old files stay, and the next run computes them
-and backs the files up. A collection of another provenance schema is refused
-before anything in its directory changes; the identity, the stored series and
-the memory bound are checked before a session writes any file but its log,
-which records the refusal. `metadata.toml` lists the sessions that
+and backs the files up. A session that stores the series first moves a series
+file of the other format, which a session stopped before `series.toml` may
+have left, to `series#k.<ext>`, so that a collection holds one series file.
+A collection of another provenance schema is refused before anything in its
+directory changes, and so is a directory that holds a stored series or
+distributions and no `metadata.toml`, where nothing states the schema of what
+is stored; the identity, the stored series and the memory bound are checked
+before a session writes any file but its log, which records the refusal.
+`metadata.toml` lists the sessions that
 completed; an interrupted one is known by its record under `sessions/`, still
 at `status = "running"`, and by the index entries that name it. With reference
 checks enabled the kernel is first compared with the reference kernel on the

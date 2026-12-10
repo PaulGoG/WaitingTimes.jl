@@ -20,8 +20,8 @@ using ..WaitingTimes: WaitingTimes, INT32_NARROWING_LIMIT, QuantizedSeries, Thre
                       cumulative, format_threshold, gap_entries, parse_threshold,
                       probabilities, record_length, segment_lengths, segment_table, support,
                       survival, nsamples, threshold
-using ..Provenance: Provenance, dict_to_record, file_sha256, read_toml, toml_ready,
-                    write_toml
+using ..Provenance: Provenance, backup_existing!, dict_to_record, file_sha256, read_toml,
+                    toml_ready, write_toml
 
 export Collection, load_collection, list_collections, distribution, thresholds,
        summary_table, load_series, export_legacy, source_descriptor, censoring_histogram,
@@ -222,7 +222,10 @@ given, `gaps_original.csv`, the gaps of the original clock. Times and gap
 bounds are written as `Int64`, values in their own type when it is one of
 `Int8` to `Int64` and as `Int64` otherwise; a series with a time, a gap bound or
 a value outside `Int64` is refused with an `ArgumentError` naming the quantity
-and the value. Returns the path of the series file.
+and the value. A series file of the other format found in `dir`, which a
+session that stopped before the series was stored may have left, is moved to
+`series#<k>.<ext>` first, so that the directory holds one series file. Returns
+the path of the series file.
 """
 function write_series_files(dir::AbstractString, s::QuantizedSeries, format::Symbol;
         rows = nothing, time_original = nothing, gaps_original = nothing)
@@ -243,6 +246,12 @@ function write_series_files(dir::AbstractString, s::QuantizedSeries, format::Sym
     end
     mkpath(dir)
     series_path = joinpath(dir, "series." * file_extension(format))
+    # one series file per directory: that of the other format, left by a session that
+    # stopped before the series was stored, is set aside
+    for extension in ("csv", "arrow")
+        extension == file_extension(format) ||
+            backup_existing!(joinpath(dir, "series." * extension))
+    end
     table = DataFrame(values = stored_values, times = convert(Vector{Int64}, s.times))
     rows === nothing || (table.row = Vector{Int64}(rows))
     time_original === nothing || (table.time_original = Vector{Int64}(time_original))
@@ -271,7 +280,11 @@ given), and the declared sampling `step` and observation `span` (`nothing`:
 not declared). Times are read as `Int64` and values as `value_type` whatever
 the types of the series written: one with narrower or unsigned times or values
 reads back with `Int64` times and values of `value_type`, which
-[`load_series`](@ref) takes from the stored value type.
+[`load_series`](@ref) takes from the stored value type. A directory with two
+series files (`series.csv` and `series.arrow`, which a session of a version
+before 0.10.3 that stopped before the series was stored could leave beside the
+stored one) is read when the two hold the same values and times, and refused
+with an `ArgumentError` when they differ.
 """
 function read_series_files(dir::AbstractString, digits::Integer, time_unit::Symbol;
         epoch::Union{Nothing, DateTime} = nothing, record = nothing,
@@ -280,6 +293,19 @@ function read_series_files(dir::AbstractString, digits::Integer, time_unit::Symb
     candidates = filter(f -> occursin(r"^series\.(csv|arrow)$", f), readdir(dir))
     isempty(candidates) && throw(ArgumentError("no series file in $dir"))
     table = read_table(joinpath(dir, first(candidates)))
+    # two series files: before 0.10.3 a session that stopped before the series was stored
+    # left the file of its format beside the stored one
+    for other in candidates[2:end]
+        twin = read_table(joinpath(dir, other))
+        (twin.values == table.values && twin.times == table.times) ||
+            throw(ArgumentError(
+                "$dir holds the series files $(join(candidates, " and ")), which differ " *
+                "in their values or times: a session that stopped before the series was " *
+                "stored left one of them; move away the one whose format is not that of " *
+                "the session that stored the series ([output].format of its " *
+                "configuration under sessions/)",
+            ))
+    end
     gaps = read_gap_file(joinpath(dir, "gaps.csv"))
     kwargs = record === nothing ? (;) : (; record = record)
     return QuantizedSeries(Vector{value_type}(table.values), Vector{Int64}(table.times),

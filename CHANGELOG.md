@@ -3,6 +3,34 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog and the project adheres to Semantic Versioning.
 
+## [0.10.3] - 2026-12-10
+
+Two repairs of the write path of a collection. No computed result changes,
+and no collection that complete sessions wrote.
+
+### Fixed
+
+- `generate` extended a directory that held a stored series (`series.toml`, or
+  files under `distributions/`) and no `metadata.toml`. It wrote new metadata
+  from its own preparation, so that the `[series]` table, the list of sessions
+  and the creation time described the running session and not what was
+  stored, and a collection of an earlier provenance schema passed the schema
+  check, which reads that file. Such a directory is now refused with an
+  `ArgumentError` before anything in it changes. Since 0.4.0 no session
+  leaves a directory in this state, `metadata.toml` being written before the
+  series files. A first session of an earlier version that stopped did, and
+  its partitions are of a schema this version does not extend.
+- A session that stopped after it had written its series file and before
+  `series.toml`, followed by a session with the other `[output].format`, left
+  `series.csv` and `series.arrow` side by side, and the read side took the
+  first in name order, `series.arrow`, which could be the file of the
+  interrupted session beside the gaps of the other. `write_series_files` now
+  moves a series file of the other format to `series#<k>.<ext>` before it
+  writes its own. `read_series_files`, behind `load_series` and the check of
+  the stored series, reads a directory with two series files when they hold
+  the same values and times and refuses it with an `ArgumentError` when they
+  differ.
+
 ## [0.10.2] - 2026-12-10
 
 Series and preparation records compare by content. No computed result

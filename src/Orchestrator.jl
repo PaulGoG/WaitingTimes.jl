@@ -506,6 +506,16 @@ function series_metadata(p::PreparedSeries)
     return series
 end
 
+"""
+whether the collection directory `dir` holds a stored series: `series.toml`, which the
+session that stores the series writes last, or a file under `distributions/`
+"""
+function series_stored(dir::AbstractString)
+    partitions = joinpath(dir, "distributions")
+    return isfile(joinpath(dir, "series.toml")) ||
+           (isdir(partitions) && !isempty(readdir(partitions)))
+end
+
 function initial_metadata(id, p::PreparedSeries, settings::Settings)
     meta = Dict{String, Any}(
         "schema" => SCHEMA,
@@ -826,9 +836,11 @@ files out of the index. An overwrite session that stops also leaves out the
 thresholds it has not written again yet; their old files stay in place. The
 next run computes what the index does not list, and backs up a file it finds in
 the place of a partition before writing it. A collection of another provenance
-schema than `SCHEMA` is refused before anything in its directory changes; the
-identity, the stored series and the memory bound are checked before the session
-writes any file but its log. The
+schema than `SCHEMA` is refused before anything in its directory changes, and
+so is a directory that holds a stored series (`series.toml`, or a file under
+`distributions/`) and no `metadata.toml`, since nothing there states the schema
+of what is stored; the identity, the stored series and the memory bound are
+checked before the session writes any file but its log. The
 session record is written with `status = "running"` before the first threshold
 and rewritten with `status = "completed"` at the end. With
 `[algorithm].reference_checks > 0` the kernel is compared with the reference
@@ -854,6 +866,14 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
             "those of earlier schemas: generate the collection again under another " *
             "[output].root, or move the directory away",
         ))
+    elseif series_stored(dir)
+        # without the file nothing states the schema of what is stored
+        throw(ArgumentError(
+            "directory $dir holds a stored series or distributions and no " *
+            "metadata.toml: nothing there states the provenance schema of what is " *
+            "stored, the record of the series or the sessions; restore the file, or " *
+            "move the directory away to generate the collection again",
+        ))
     end
     mkpath(joinpath(dir, "distributions"))
     mkpath(joinpath(dir, "sessions"))
@@ -878,9 +898,7 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
                 "directory $dir holds a collection with a different identity",
             ))
         # a collection with distributions keeps its series, with or without series.toml
-        partitions = joinpath(dir, "distributions")
-        stored = isfile(joinpath(dir, "series.toml")) ||
-                 (isdir(partitions) && !isempty(readdir(partitions)))
+        stored = series_stored(dir)
         stored && check_stored_series(dir, s, meta)
 
         alg = kernel
@@ -912,8 +930,8 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
         # the session that stores the series writes the [series] table: an earlier one
         # that stopped before its series files were complete left the table of its own
         stored || (meta["series"] = series_metadata(p))
-        # loadable from the first session on
-        (stored && isfile(meta_path)) || write_toml(meta_path, meta)
+        # loadable from the first session on; a stored series has its metadata
+        stored || write_toml(meta_path, meta)
         if !stored
             @timeit timer "series files" begin
                 write_series_files(dir, s, settings.output_format; rows = p.rows,
