@@ -83,14 +83,14 @@ if wanted("sweep")
         ax = Axis(fig[1, 1]; xscale = log10, yscale = log10,
             xticks = WaitingTimes.power_of_ten_ticks(0, 6),
             yticks = WaitingTimes.power_of_ten_ticks(-6, 0),
-            xlabel = "Waiting time k [h]", ylabel = "P(τ > k)",
+            xlabel = L"Waiting time $k$ [h]", ylabel = L"P(\tau > k)",
             limits = ((0.8, 2e6), (5e-7, 1.5)))
         d0 = distribution(c, frames[1])
         k0 = Float64.(WaitingTimes.support(d0))
         F0 = WaitingTimes.survival(d0)
         keep0 = F0 .> 0
         pts = Observable(Point2f.(k0[keep0], F0[keep0]))
-        label = Observable("δ = " * format_threshold(frames[1]) * " km/h")
+        label = Observable(L"\delta = %$(format_threshold(frames[1]))\ \mathrm{km/h}")
         scatter!(ax, pts; color = :black, strokecolor = :black, markersize = 8)
         text!(ax, 0.03, 0.05; text = label, space = :relative, align = (:left, :bottom),
             fontsize = 24)
@@ -100,7 +100,7 @@ if wanted("sweep")
             F = WaitingTimes.survival(d)
             keep = F .> 0
             pts[] = Point2f.(k[keep], F[keep])
-            label[] = "δ = " * format_threshold(δ) * " km/h"
+            label[] = L"\delta = %$(format_threshold(δ))\ \mathrm{km/h}"
         end
         fig
     end

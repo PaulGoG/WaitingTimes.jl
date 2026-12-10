@@ -850,6 +850,23 @@ end
         ax -> ax.xticks[][2] isa Vector{CairoMakie.Makie.RichText} &&
               ax.yticks[][2] isa Vector{CairoMakie.Makie.RichText},
         axes)
+    # the variables of the labels are in math mode: LaTeX strings, the unit and the
+    # words outside the dollar signs
+    unit = String(d.time_unit)
+    @test all(ax -> ax.xlabel[] == "Waiting time \$k\$ [$unit]", axes)
+    @test [ax.ylabel[] for ax in axes] == ["\$P(\\tau = k)\$", "\$P(\\tau > k)\$"]
+    @test all(
+        ax -> ax.xlabel[] isa CairoMakie.Makie.LaTeXString &&
+              ax.ylabel[] isa CairoMakie.Makie.LaTeXString,
+        axes)
+    # the annotation: three lines of the first panel, the threshold in math mode
+    # (Makie holds the text of a plot as a vector of one string)
+    lines = [only(p.text[])
+             for p in axes[1].scene.plots if p isa CairoMakie.Makie.Text]
+    @test lines == ["\$\\delta = $(format_threshold(d.delta))\$",
+        "\$$(WaitingTimes.nsamples(d))\$ waiting times",
+        "\$$(d.n_right_censored)\$ right-censored"]
+    @test all(line -> line isa CairoMakie.Makie.LaTeXString, lines)
     mktempdir() do dir
         path = joinpath(dir, "figures", "series.png")
         WaitingTimes.save_figure(path, fig; sidecar = Dict("kind" => "series", "delta" => "1.00"))

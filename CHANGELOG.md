@@ -5,8 +5,17 @@ Keep a Changelog and the project adheres to Semantic Versioning.
 
 ## [0.10.3] - 2026-12-10
 
-Two repairs of the write path of a collection. No computed result changes,
-and no collection that complete sessions wrote.
+Two repairs of the write path of a collection and the typography of the
+figure labels. No computed result changes, and no collection that complete
+sessions wrote.
+
+### Changed
+
+- The variables in the labels of `plot_distribution` and `plot_values` are set
+  in math italic, as LaTeX strings: `P(τ = k)`, `P(τ > k)`, `k`, `δ` and `N`
+  were upright. The threshold-sweep animation of the README and the figure of
+  the downstream example follow. The annotation of `plot_distribution` is
+  drawn as three lines of text at fixed baselines.
 
 ### Fixed
 

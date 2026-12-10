@@ -2,9 +2,9 @@
 # documented in src/WaitingTimes.jl.
 module WaitingTimesCairoMakieExt
 
-using CairoMakie: CairoMakie, Axis, Figure, Legend, LineElement, PolyElement, Theme, hist!,
-                  linkxaxes!, lines!, rich, save, scatter!, stairs!, superscript, text!,
-                  vspan!, with_theme
+using CairoMakie: CairoMakie, @L_str, Axis, Figure, Legend, LineElement, PolyElement, Theme,
+                  hist!, linkxaxes!, lines!, rich, save, scatter!, stairs!, superscript,
+                  text!, vspan!, with_theme
 using CairoMakie.Makie: RGBAf, to_color
 using CairoMakie.Makie.MathTeXEngine: texfont
 using WaitingTimes: WaitingTimes, QuantizedSeries, WaitingTimeDistribution, duration,
@@ -134,7 +134,7 @@ function WaitingTimes.plot_values(s::QuantizedSeries; quantity_label::AbstractSt
         hist!(ax, Float64.(q) ./ scale; bins = collect(edges) ./ scale,
             color = (:steelblue, 0.35), strokecolor = :steelblue4, strokewidth = 2.5)
         text!(ax, 0.97, 0.95; space = :relative, align = (:right, :top), fontsize = 21,
-            text = "N = $(N), median $(median_value)")
+            text = L"$N = %$(N)$, median %$(median_value)")
         fig
     end
 end
@@ -146,22 +146,27 @@ function WaitingTimes.plot_distribution(d::WaitingTimeDistribution; size = (1200
     F = survival(d)
     keep = F .> 0
     unit = String(d.time_unit)
-    xlabel = "Waiting time k [" * unit * "]"
+    xlabel = L"Waiting time $k$ [%$unit]"
     xlo, xhi = enclosing_powers_of_ten(k)
     plo, phi = enclosing_powers_of_ten(p)
     Flo, Fhi = any(keep) ? enclosing_powers_of_ten(F[keep]) : (-1, 0)
-    annotation = "δ = " * format_threshold(d.delta) * "\n" * string(nsamples(d)) *
-                 " waiting times\n" * string(d.n_right_censored) * " right-censored"
+    # variables in math italic: LaTeX strings, one per line of the annotation
+    annotation = (L"\delta = %$(format_threshold(d.delta))",
+        L"$%$(nsamples(d))$ waiting times",
+        L"$%$(d.n_right_censored)$ right-censored")
     fig = with_theme(WaitingTimes.figure_theme()) do
         fig = Figure(; size = size)
-        ax1 = Axis(fig[1, 1]; xlabel = xlabel, ylabel = "P(τ = k)",
+        ax1 = Axis(fig[1, 1]; xlabel = xlabel, ylabel = L"P(\tau = k)",
             xscale = log10, yscale = log10,
             xticks = WaitingTimes.power_of_ten_ticks(xlo, xhi),
             yticks = WaitingTimes.power_of_ten_ticks(plo, min(phi, 0)))
         scatter!(ax1, k, p; color = :black, strokecolor = :black)
-        text!(ax1, 0.97, 0.97; text = annotation, space = :relative,
-            align = (:right, :top), fontsize = 21)
-        ax2 = Axis(fig[1, 2]; xlabel = xlabel, ylabel = "P(τ > k)",
+        # baselines 25 units apart below the upper right corner
+        for (i, line) in enumerate(annotation)
+            text!(ax1, 0.97, 0.97; text = line, space = :relative,
+                align = (:right, :baseline), fontsize = 21, offset = (0, 4 - 25 * i))
+        end
+        ax2 = Axis(fig[1, 2]; xlabel = xlabel, ylabel = L"P(\tau > k)",
             xscale = log10, yscale = log10,
             xticks = WaitingTimes.power_of_ten_ticks(xlo, xhi),
             yticks = WaitingTimes.power_of_ten_ticks(Flo, min(Fhi, 0)))

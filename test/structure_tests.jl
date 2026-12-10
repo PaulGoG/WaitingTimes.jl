@@ -460,6 +460,11 @@ end
           occursin("4 observations", sprint(show, d))
     fig = WaitingTimes.plot_values(QuantizedSeries(round.(randn(StableRNG(3), 500); digits = 2), 2))
     @test fig isa CairoMakie.Figure
+    # the count in math mode, the median in text mode (Makie holds the text of a plot as
+    # a vector of one string)
+    ax = only(filter(c -> c isa CairoMakie.Axis, fig.content))
+    note = only(only(p.text[] for p in ax.scene.plots if p isa CairoMakie.Makie.Text))
+    @test note isa CairoMakie.Makie.LaTeXString && startswith(note, "\$N = 500\$, median ")
     @test WaitingTimes.plot_values(s; bins = 4) isa CairoMakie.Figure
 end
 
