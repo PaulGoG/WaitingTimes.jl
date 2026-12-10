@@ -461,19 +461,42 @@ end
     fig = WaitingTimes.plot_values(QuantizedSeries(round.(randn(StableRNG(3), 500); digits = 2), 2))
     @test fig isa CairoMakie.Figure
     # the annotation: count and median in math mode, the count grouped by thousands, the
-    # median in the decimals of the grid (Makie holds the text of a plot as a vector of
-    # one string)
+    # median exact (Makie holds the text of a plot as a vector of one string)
     function annotation(figure)
         ax = only(filter(c -> c isa CairoMakie.Axis, figure.content))
         return only(only(p.text[] for p in ax.scene.plots if p isa CairoMakie.Makie.Text))
     end
     note = annotation(fig)
     @test note isa CairoMakie.Makie.LaTeXString &&
-          occursin(r"^\$N = 500\$, median \$-?\d\.\d\d\$$", note)
+          occursin(r"^\$N = 500\$, median \$-?\d(\.\d{1,3})?\$$", note)
     noted(values, digits) = annotation(WaitingTimes.plot_values(QuantizedSeries(values, digits)))
-    @test noted([-0.35, -0.20, 0.10], 2) == "\$N = 3\$, median \$-0.20\$"
-    @test noted([3e-6, 4e-6, 5e-6], 6) == "\$N = 3\$, median \$0.000004\$"
-    @test noted(repeat([1.0, 2.0], 10_000), 0) == "\$N = 20\\ 000\$, median \$1\$"
+    # shortest decimals, a minus sign, the whole part grouped
+    @test noted([-0.35, -0.20, 0.10], 2) == "\$N = 3\$, median \$-0.2\$"
+    @test noted([-1.0, 0.0, 1.0], 0) == "\$N = 3\$, median \$0\$"
+    @test noted([61234.56, 61234.57, 61234.58], 2) == "\$N = 3\$, median \$61\\ 234.57\$"
+    # below 10⁻⁴ a mantissa times a power of ten, the power alone for a mantissa of 1
+    @test noted([0.0001, 0.0001, 0.0002], 4) == "\$N = 3\$, median \$0.0001\$"
+    @test noted([3e-6, 4e-6, 5e-6], 6) == "\$N = 3\$, median \$4 \\times 10^{-6}\$"
+    @test noted([1e-6, 1e-6, 1e-6], 6) == "\$N = 3\$, median \$10^{-6}\$"
+    @test noted([-3e-5, -1.25e-5, -1e-5], 7) ==
+          "\$N = 3\$, median \$-1.25 \\times 10^{-5}\$"
+    # an even count: the midpoint of the two central values, as `describe` states it
+    @test annotation(WaitingTimes.plot_values(s)) == "\$N = 4\$, median \$2.5\$"
+    even = QuantizedSeries(repeat([1.0, 2.0], 10_000), 0)
+    @test describe(even).median == 1.5 &&
+          annotation(WaitingTimes.plot_values(even)) == "\$N = 20\\ 000\$, median \$1.5\$"
+    @test noted([1.0, 1.0, 3.0, 3.0], 0) == "\$N = 4\$, median \$2\$"
+    # the annotations render: a grouped count with a minus sign, a power of ten
+    mktempdir() do dir
+        for (name, values, digits) in (("grouped", repeat([-1.5, -0.5], 10_000), 1),
+            ("power", [3e-6, 4e-6, 5e-6], 6))
+            path = joinpath(dir, name * ".png")
+            WaitingTimes.save_figure(path,
+                WaitingTimes.plot_values(QuantizedSeries(values, digits));
+                sidecar = Dict("kind" => "values"))
+            @test isfile(path)
+        end
+    end
     @test WaitingTimes.plot_values(s; bins = 4) isa CairoMakie.Figure
 end
 

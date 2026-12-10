@@ -81,11 +81,29 @@ function integer_ticks(values)
     return [replace(string(round(Int, v)), r"(?<=\d)(?=(\d{3})+$)" => " ") for v in values]
 end
 
-"fixed-decimal text of the grid integer `q` with `digits` decimals, as the grid holds it"
-function grid_text(q::Integer, digits::Integer)
+"the count `n` grouped by thousands as the tick labels are, for math mode"
+count_text(n::Integer) = replace(only(integer_ticks((n,))), " " => "\\ ")
+
+"""
+math-mode text of the exact value `q / 10^digits` of the integer `q`: its shortest
+decimals, the whole part grouped by thousands, a leading `-` where negative; below
+`10^-4` in magnitude a mantissa times a power of ten (the power alone for a mantissa of 1)
+"""
+function decimal_text(q::Integer, digits::Integer)
+    q == 0 && return "0"
+    sign = q < 0 ? "-" : ""
+    figures = string(abs(big(q)))
+    exponent = length(figures) - 1 - digits
+    if exponent < -4
+        lead = rstrip(figures, '0')
+        mantissa = length(lead) == 1 ? String(lead) : lead[1:1] * "." * lead[2:end]
+        return mantissa == "1" ? sign * "10^{$exponent}" :
+               sign * mantissa * " \\times 10^{$exponent}"
+    end
     whole, frac = divrem(abs(big(q)), big(10)^digits)
-    text = digits == 0 ? string(whole) : string(whole, '.', lpad(string(frac), digits, '0'))
-    return q < 0 ? "-" * text : text
+    fraction = rstrip(lpad(string(frac), digits, '0'), '0')
+    grouped = replace(string(whole), r"(?<=\d)(?=(\d{3})+$)" => "\\ ")
+    return sign * (isempty(fraction) ? grouped : grouped * "." * fraction)
 end
 
 function WaitingTimes.plot_series(s::QuantizedSeries; quantity_label::AbstractString = "",
@@ -134,17 +152,18 @@ function WaitingTimes.plot_values(s::QuantizedSeries; quantity_label::AbstractSt
     end
     label = isempty(quantity_label) ? "Value" : uppercasefirst(quantity_label)
     xlabel = isempty(unit_label) ? label : label * " [" * unit_label * "]"
-    # math mode: the count grouped as the tick labels are, the median in the decimals of
-    # the grid, its sign a minus
-    count_text = replace(only(integer_ticks((N,))), " " => "\\ ")
-    median_text = grid_text(q[cld(N, 2)], s.digits)
+    # the median, exact: twice its value on the grid is the sum of the two central values
+    # (one value counted twice where the count is odd), and an odd sum has one decimal more
+    central = big(q[cld(N, 2)]) + big(q[N ÷ 2 + 1])
+    median_text = iseven(central) ? decimal_text(central ÷ 2, s.digits) :
+                  decimal_text(5 * central, s.digits + 1)
     return with_theme(WaitingTimes.figure_theme()) do
         fig = Figure(; size = size)
         ax = Axis(fig[1, 1]; xlabel = xlabel, ylabel = "Count", ytickformat = integer_ticks)
         hist!(ax, Float64.(q) ./ scale; bins = collect(edges) ./ scale,
             color = (:steelblue, 0.35), strokecolor = :steelblue4, strokewidth = 2.5)
         text!(ax, 0.97, 0.95; space = :relative, align = (:right, :top), fontsize = 21,
-            text = L"$N = %$(count_text)$, median $%$(median_text)$")
+            text = L"$N = %$(count_text(N))$, median $%$(median_text)$")
         fig
     end
 end
@@ -165,8 +184,8 @@ function WaitingTimes.plot_distribution(d::WaitingTimeDistribution; size = (1200
     Flo, Fhi = any(keep) ? enclosing_powers_of_ten(F[keep]) : (-1, 0)
     # variables in math italic: LaTeX strings, one per line of the annotation
     annotation = (L"\delta = %$(format_threshold(d.delta))",
-        L"$%$(nsamples(d))$ waiting times",
-        L"$%$(d.n_right_censored)$ right-censored")
+        L"$%$(count_text(nsamples(d)))$ waiting times",
+        L"$%$(count_text(d.n_right_censored))$ right-censored")
     fig = with_theme(WaitingTimes.figure_theme()) do
         fig = Figure(; size = size)
         ax1 = Axis(fig[1, 1]; xlabel = xlabel, ylabel = L"P(\tau = k)",

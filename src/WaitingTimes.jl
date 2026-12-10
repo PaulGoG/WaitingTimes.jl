@@ -77,8 +77,9 @@ Histogram of the values of `s` in data units. With `bins = :auto` the bin
 width is the Freedman–Diaconis width rounded up to a whole number of grid
 steps ``10^{-\\mathrm{digits}}``, so that every grid value falls inside one
 bin, with at most 200 bins; an integer gives that many bins. The number of
-observations and the median are stated in the axis. Provided by the CairoMakie
-extension.
+observations and the median are stated in the axis; the median is exact (the
+midpoint of the two central values where the number is even) and printed in
+its shortest decimals. Provided by the CairoMakie extension.
 """
 function plot_values end
 

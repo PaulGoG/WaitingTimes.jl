@@ -16,12 +16,15 @@ sessions wrote.
   formulas are LaTeX strings. The label of the time axis stays a plain string,
   with the italic k of the math alphabet, so that the unit is printed as it is
   given and the label takes the room it took. The threshold-sweep animation of
-  the README and the figure of the downstream example follow. The annotation
-  of `plot_distribution` is drawn as three lines of text at fixed baselines.
+  the README and the figure of the downstream example set the same variables
+  in italic. The annotation of `plot_distribution` is drawn as three lines of
+  text at fixed baselines, with its two counts grouped by thousands.
 - The annotation of `plot_values` groups the count by thousands, as the tick
-  labels do, and prints the median in the decimals of the grid, with a minus
-  sign where it is negative. The median was printed as a floating-point
-  number, in exponent notation for small values.
+  labels do, and states the median exactly: the midpoint of the two central
+  values where the count is even, in its shortest decimals, with a minus sign
+  where it is negative and as a mantissa times a power of ten below 10⁻⁴. It
+  stated the lower of the two central values, as a floating-point number and
+  in exponent notation for small values.
 
 ### Fixed
 
@@ -32,11 +35,12 @@ sessions wrote.
   stored, and a collection of an earlier provenance schema passed the schema
   check, which reads that file. Such a directory is now refused with an
   `ArgumentError` before anything in it changes. Since 0.4.0 a session writes
-  `metadata.toml` before the series files and replaces it by a rename, so that
-  it leaves no directory in this state where the rename is atomic; where a
-  `metadata.toml.tmp` is left beside the stored series, the message names it.
-  A first session of an earlier version that stopped did leave this state,
-  and its partitions are of a schema this version does not extend.
+  `metadata.toml` before the series files, in place up to 0.5.1 and by a
+  rename since 0.6.0, so that it leaves a stored series without the file only
+  where a rename that is not atomic is interrupted; the message names a
+  `metadata.toml.tmp` it finds. A first session of a version before 0.4.0
+  that stopped did leave this state, and its partitions are of a schema this
+  version does not extend.
 - A session that stopped after it had written its series file and before
   `series.toml`, followed by a session with the other `[output].format`, left
   `series.csv` and `series.arrow` side by side, and the read side took the
@@ -46,7 +50,8 @@ sessions wrote.
   writes its own. `read_series_files`, behind `load_series` and the check of
   the stored series, reads a directory with two series files when they hold
   the same table, column for column, and refuses it with an `ArgumentError`
-  naming them when they differ or one of them cannot be read.
+  naming them when they differ, or when one of them cannot be read or holds
+  no series.
 
 ## [0.10.2] - 2026-12-10
 

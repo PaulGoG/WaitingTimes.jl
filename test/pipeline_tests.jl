@@ -859,6 +859,9 @@ end
               ax.xlabel[] == "Waiting time \U1d458 [$unit]", axes)
     @test [ax.ylabel[] for ax in axes] == ["\$P(\\tau = k)\$", "\$P(\\tau > k)\$"]
     @test all(ax -> ax.ylabel[] isa CairoMakie.Makie.LaTeXString, axes)
+    # the text font of the theme holds that k
+    @test CairoMakie.Makie.FreeTypeAbstraction.glyph_index(
+        CairoMakie.Makie.MathTeXEngine.texfont(:text), '\U1d458') != 0
     # a unit of free text, which the streaming method takes, is printed and not parsed
     state = StreamingState{Int64, Int64}(threshold(1, 0))
     acc = DistributionAccumulator{Int64}()
@@ -878,9 +881,10 @@ end
     # (Makie holds the text of a plot as a vector of one string)
     lines = [only(p.text[])
              for p in axes[1].scene.plots if p isa CairoMakie.Makie.Text]
+    # and the two counts grouped by thousands
+    @test WaitingTimes.nsamples(d) == 4947 && d.n_right_censored == 31
     @test lines == ["\$\\delta = $(format_threshold(d.delta))\$",
-        "\$$(WaitingTimes.nsamples(d))\$ waiting times",
-        "\$$(d.n_right_censored)\$ right-censored"]
+        "\$4\\ 947\$ waiting times", "\$31\$ right-censored"]
     @test all(line -> line isa CairoMakie.Makie.LaTeXString, lines)
     mktempdir() do dir
         path = joinpath(dir, "figures", "series.png")

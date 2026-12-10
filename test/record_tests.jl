@@ -300,20 +300,54 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             whole = read(csv, String)
             @test whole ==
                   "values,times,row,time_original\n1,0,1,100\n2,5,2,105\n3,10,3,110\n"
-            # the last field lost, the header cut, nothing written
-            for cut in (chopsuffix(whole, "110\n"), "val", "")
+            # the last field lost: the tables differ
+            write(csv, chopsuffix(whole, "110\n"))
+            @test named(refusal()) && occursin("which differ", refusal())
+            # the header cut, nothing written: the file holds no series
+            for cut in ("val", "")
                 write(csv, cut)
-                @test named(refusal()) && occursin("differ", refusal())
+                @test named(refusal()) &&
+                      occursin("series.csv holds no values and times", refusal())
             end
-            write(csv, whole)
+            # neither file holds one
             arrow = joinpath(dir, "series.arrow")
-            write(arrow, read(arrow)[1:(end ÷ 2)])
-            @test named(refusal())
-            # a file that cannot be read at all
+            saved = read(arrow)
+            write(arrow, "")
+            @test named(refusal()) && occursin("holds no values and times", refusal())
+            # an Arrow file cut short reads as a table without rows or without columns,
+            # by where the cut falls
+            write(csv, whole)
+            for part in (2, 4)
+                write(arrow, saved[1:(end ÷ part)])
+                @test named(refusal()) &&
+                      occursin(r"which differ|series.arrow holds no values and times",
+                    refusal())
+            end
+            # a file that cannot be read at all: the message carries the cause, and says
+            # which session record identifies the stored file
             rm(arrow)
             mkdir(arrow)
-            @test named(refusal()) && occursin("series.arrow cannot be read", refusal())
+            @test named(refusal()) &&
+                  occursin("series.arrow cannot be read (", refusal()) &&
+                  occursin("lists the timing \"series files\"", refusal())
         end
+    end
+
+    @testset "An interrupt is not taken for an unreadable file" begin
+        interrupted = WaitingTimes.Storage.interrupted
+        @test interrupted(InterruptException()) && !interrupted(ErrorException("other"))
+        @test interrupted(CompositeException([
+            ErrorException("other"), InterruptException()]))
+        @test !interrupted(CompositeException([ErrorException("other")]))
+        failed(f) =
+            try
+                wait(Threads.@spawn f())
+            catch err
+                err
+            end
+        stopped = failed(() -> throw(InterruptException()))
+        @test stopped isa TaskFailedException && interrupted(stopped)
+        @test !interrupted(failed(() -> error("other")))
     end
 
     @testset "Gap sources and kinds are read back as text" begin

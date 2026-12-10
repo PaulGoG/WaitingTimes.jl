@@ -270,26 +270,43 @@ function write_series_files(dir::AbstractString, s::QuantizedSeries, format::Sym
     return series_path
 end
 
+"whether `err` is an interrupt, or a task failure or a composite exception that holds one"
+function interrupted(err)
+    err isa InterruptException && return true
+    err isa TaskFailedException &&
+        return any(e -> interrupted(e.exception), current_exceptions(err.task))
+    err isa CompositeException && return any(interrupted, err.exceptions)
+    return false
+end
+
 """
 The table that the series files `candidates` of `dir` all hold. Throws an
-`ArgumentError` naming the files when one of them cannot be read, or when two of
-them differ in their columns or in a value of a column.
+`ArgumentError` naming the files when one of them cannot be read (with the
+first line of the cause) or holds no `values` and `times` columns, or when two
+of them differ in their columns or in a value of a column. An interrupt and an
+`OutOfMemoryError` pass through.
 """
 function common_table(dir::AbstractString, candidates::AbstractVector{<:AbstractString})
     refuse(reason) = throw(ArgumentError(
         "$dir holds the series files $(join(candidates, " and ")), $reason: a session " *
-        "that stopped before the series was stored left one of them, and no record " *
-        "says which. The stored one was written just before series.toml (compare the " *
-        "modification times); move the other away, or move the directory away to " *
-        "generate the collection again",
+        "that stopped before the series was stored left one of them. The stored file " *
+        "has the format of the session whose record under sessions/ lists the timing " *
+        "\"series files\" ([output].format in its sessions/<id>.config.toml); where " *
+        "no record lists it, the stored file is the one written just before " *
+        "series.toml. Move the other away, or move the directory away to generate " *
+        "the collection again",
     ))
     tables = map(candidates) do file
-        try
+        table = try
             read_table(joinpath(dir, file))
         catch err
-            err isa InterruptException && rethrow()
-            refuse("of which $file cannot be read")
+            (interrupted(err) || err isa OutOfMemoryError) && rethrow()
+            cause = first(split(sprint(showerror, err), '\n'))
+            refuse("of which $file cannot be read ($cause)")
         end
+        issubset(("values", "times"), names(table)) ||
+            refuse("of which $file holds no values and times")
+        table
     end
     table = first(tables)
     for other in tables[2:end]
@@ -314,8 +331,8 @@ reads back with `Int64` times and values of `value_type`, which
 series files (`series.csv` and `series.arrow`, which a session of a version
 before 0.10.3 that stopped before the series was stored could leave beside the
 stored one) is read when the two hold the same table, column for column, and
-refused with an `ArgumentError` naming them when they differ or one of them
-cannot be read.
+refused with an `ArgumentError` naming them when they differ, or when one of
+them cannot be read or holds no `values` and `times`.
 """
 function read_series_files(dir::AbstractString, digits::Integer, time_unit::Symbol;
         epoch::Union{Nothing, DateTime} = nothing, record = nothing,
