@@ -37,21 +37,28 @@ whose first session was interrupted before it stored the series.
   kept the `[series]` table that the interrupted session had written to
   `metadata.toml`. The session that stores the series now writes that table,
   so that `load_series` returns the series and the preparation record of one
-  session.
+  session. A collection that an earlier version left in that state stays as
+  it is.
 - A preparation step whose parameters or summary held a dictionary with keys
   other than strings and symbols could not be written to `metadata.toml`
-  (`MethodError`). Such keys are written as their text.
+  (`MethodError`). Such keys are written as their text. Two keys of one
+  dictionary with the same text are refused with an `ArgumentError`, in every
+  dictionary written to TOML: of a symbol and a string of the same name, one
+  entry was dropped silently.
 - The docstring of `load_series` says which session wrote what it restores and
-  when the series of a later session differs from it: gap sources are file
-  names outside the identifiers, so a copy of the gap file under another name,
-  or of the input under a dataset descriptor, extends the collection with
-  other sources than the stored ones. A session that extends a collection past
-  the `Int32` headroom prepares its series with `Int64` values and says so in
-  the `quantize` step of its own record; the stored record stays as it was
+  when the series of a later session differs from it: gap sources are labels
+  outside the identifiers, so a session that reads a copy of the gap file, or
+  of the input, under another name can extend the collection with other
+  sources than the stored ones. A session that extends a collection past the
+  `Int32` headroom prepares its series with `Int64` values and says so in the
+  `quantize` step of its own record; the stored record stays as it was
   written. The docstring also names the canonical form in which a joined gap
   kind of a collection written before 0.10 is read. The docstring of
   `check_stored_series` said that any renamed copy of the input extends the
-  collection, which holds under a dataset descriptor only.
+  collection, which holds for a copy whose name leaves the dataset slug as it
+  was. The provenance page said that `gaps.csv` keeps the labels of the
+  session that created the collection; they are those of the session that
+  stored the series.
 
 ## [0.10.1] - 2026-12-08
 

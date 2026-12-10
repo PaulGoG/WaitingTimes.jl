@@ -63,9 +63,21 @@ $(TYPEDSIGNATURES)
 Convert a value into something `TOML.print` accepts: symbols and `nothing`
 become strings (`""` for `nothing`), tuples become vectors, dictionaries and
 vectors are converted recursively, and the keys of a dictionary become their
-text (`string`).
+text (`string`). Two keys of one dictionary with the same text (`:a` and
+`"a"`, `1` and `"1"`) are refused with an `ArgumentError`: one of the two
+entries would be lost.
 """
-toml_ready(x::AbstractDict) = Dict{String, Any}(string(k) => toml_ready(v) for (k, v) in x)
+function toml_ready(x::AbstractDict)
+    out = Dict{String, Any}()
+    for (k, v) in x
+        key = string(k)
+        haskey(out, key) && throw(ArgumentError(
+            "two keys of a dictionary have the text $(repr(key)); it cannot be written to TOML",
+        ))
+        out[key] = toml_ready(v)
+    end
+    return out
+end
 toml_ready(x::Union{AbstractVector, Tuple}) = Any[toml_ready(v) for v in x]
 toml_ready(x::Symbol) = String(x)
 toml_ready(::Nothing) = ""
@@ -655,7 +667,9 @@ Numbers are compared with `isequal`: `NaN` equals `NaN`, `0.0` differs from
 `-0.0`, and `1`, `1.0` and `true` are equal. A step read back from a
 collection equals the one that was written when its numbers are integers,
 Booleans or floats that `Float64` holds exactly; a `BigFloat` is stored
-rounded to `Float64`. `hash` follows the stored form.
+rounded to `Float64`. A step with a nested dictionary in which two keys have
+the same text has no stored form, and comparing or hashing it throws an
+`ArgumentError`. `hash` follows the stored form.
 """
 function Base.:(==)(a::PreparationStep, b::PreparationStep)
     return isequal(stored_form(a), stored_form(b))

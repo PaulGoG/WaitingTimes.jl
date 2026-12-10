@@ -365,6 +365,13 @@ end
     @test same(step(Dict("nested" => Dict(:a => (1, :b)))),
         step(Dict("nested" => Dict("a" => Any[1, "b"]))))
     @test same(step(Dict("m" => Dict(1 => 2))), step(Dict("m" => Dict("1" => 2))))
+    # two keys of one dictionary with the same text: no stored form
+    colliding = step(Dict("m" => Dict{Any, Any}(1 => 2, "1" => 3)))
+    @test_throws ArgumentError colliding == colliding
+    @test_throws ArgumentError hash(colliding)
+    @test_throws ArgumentError WT.Provenance.toml_ready(Dict{Any, Any}(:a => 1, "a" => 2))
+    @test WT.Provenance.toml_ready(Dict{Any, Any}(:a => 1, "b" => (2, :c), 3 => nothing)) ==
+          Dict{String, Any}("a" => 1, "b" => Any[2, "c"], "3" => "")
     @test same(step(Dict("narrow" => true)), step(Dict("narrow" => 1)))
     @test step(Dict("x" => 0.0)) != step(Dict("x" => -0.0))
     # a BigFloat is stored rounded to Float64: read back, the step is another

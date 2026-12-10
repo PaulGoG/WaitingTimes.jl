@@ -690,16 +690,19 @@ equals (`==`) the one that session computed from, and its record equals the
 record of that series. A later session extends the collection only with a
 series that agrees with the stored one in values, times, gap intervals, gap
 kinds and declarations. Where the integer types of the two differ they are
-still equal; where their gap sources differ they are not. Gap sources are file
-names, which the identifiers leave out: a copy of the gap file under another
-name extends the collection, and so does a copy of the input when
-`[input].dataset` names a descriptor. A collection of schema 6 or later
-restores the declared sampling step and observation span of its `[series]`
-metadata; one of an earlier schema declares neither, whatever keys its
-`[series]` carries. A joined gap kind that a version before 0.10 stored in
-another form reads back in the canonical one (`"hole+session"` as
-`"session+hole"`). A schema-2 collection has no stored epoch and its gaps read
-back with kind `"unknown"`.
+still equal; where their gap sources differ they are not. Gap sources are
+labels that the identifiers leave out: the base name of the input for detected
+gaps, and the name of the gap file for declared ones unless the file sets
+`source`. A session that reads a copy of the gap file under another name
+extends the collection, and so does one that reads a copy of the input whose
+name leaves the dataset slug as it was (the slug of the descriptor under
+`[input].dataset`, otherwise that of the file name without its extension and
+the value column). A collection of schema 6 or later restores the declared
+sampling step and observation span of its `[series]` metadata; one of an
+earlier schema declares neither, whatever keys its `[series]` carries. A
+joined gap kind that a version before 0.10 stored in another form reads back
+in the canonical one (`"hole+session"` as `"session+hole"`). A schema-2
+collection has no stored epoch and its gaps read back with kind `"unknown"`.
 """
 function load_series(c::Collection)
     series = c.metadata["series"]

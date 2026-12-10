@@ -23,7 +23,7 @@ up to the eight hexadecimal digits of the hash: configurations that give
 different series do not share an identifier. A declared-gap file enters by
 its SHA-256, not its name; the source label of the gaps it declares defaults
 to that name, so a renamed copy gives the same identifier, and `gaps.csv`
-keeps the labels of the session that created the collection (set `source` in
+keeps the labels of the session that stored the series (set `source` in
 the file to make the label part of the identity). A declared sampling step
 enters the series identity; a configuration without one keeps its
 identifier, and the schema tells the content apart. Kernel, backend, machine and commit are recorded in the session

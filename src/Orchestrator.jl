@@ -755,12 +755,13 @@ The identifiers hash the configuration, not the series: a change of the
 preprocessing code between two sessions can give another series under the same
 identifier, and its
 distributions must not join those already written. Gap sources are not
-compared: they are file names (the base name of the input for detected gaps, of
-the gap file for declared ones unless it sets `source`), which the identifiers
-leave out, so that a copy of the gap file under another name extends the
-collection, and so does a copy of the input when `[input].dataset` names a
-descriptor (the dataset slug otherwise follows the name of the input). The
-stored sources stay. Throws `ArgumentError`.
+compared: they are labels (the base name of the input for detected gaps, the
+name of the gap file for declared ones unless it sets `source`), which the
+identifiers leave out, so that a copy of the gap file under another name
+extends the collection, and so does a copy of the input whose name leaves the
+dataset slug as it was (the slug of the descriptor under `[input].dataset`,
+otherwise that of the file name without its extension and the value column).
+The stored sources stay. Throws `ArgumentError`.
 """
 function check_stored_series(dir::AbstractString, s::QuantizedSeries, meta::AbstractDict)
     # the stored gaps lie inside the stored span, on the stored step
