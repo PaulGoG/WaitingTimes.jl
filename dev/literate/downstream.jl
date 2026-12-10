@@ -62,7 +62,7 @@ fig = with_theme(WaitingTimes.figure_theme()) do
     ax = Axis(fig[1, 1]; xscale = log10, yscale = log10,
         xticks = WaitingTimes.power_of_ten_ticks(0, 4),
         yticks = WaitingTimes.power_of_ten_ticks(-4, 0),
-        xlabel = "Waiting time k [samples]", ylabel = "P(τ > k)")
+        xlabel = L"Waiting time $k$ [samples]", ylabel = L"P(\tau > k)")
     for (key, color, marker) in (("0.0005", "#0072B2", :circle),
         ("0.0020", "#E69F00", :rect), ("0.0050", "#009E73", :utriangle))
         dk = distribution(c, key)
@@ -70,7 +70,7 @@ fig = with_theme(WaitingTimes.figure_theme()) do
         S = WaitingTimes.survival(dk)
         keep = S .> 0
         scatter!(ax, k[keep], S[keep]; color = color, marker = marker,
-            strokecolor = WaitingTimes.stroke_color(color), label = "δ = " * key)
+            strokecolor = WaitingTimes.stroke_color(color), label = L"\delta = %$key")
     end
     Legend(fig[0, 1], ax)
     fig
