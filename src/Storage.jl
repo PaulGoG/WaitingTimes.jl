@@ -271,6 +271,36 @@ function write_series_files(dir::AbstractString, s::QuantizedSeries, format::Sym
 end
 
 """
+The table that the series files `candidates` of `dir` all hold. Throws an
+`ArgumentError` naming the files when one of them cannot be read, or when two of
+them differ in their columns or in a value of a column.
+"""
+function common_table(dir::AbstractString, candidates::AbstractVector{<:AbstractString})
+    refuse(reason) = throw(ArgumentError(
+        "$dir holds the series files $(join(candidates, " and ")), $reason: a session " *
+        "that stopped before the series was stored left one of them, and no record " *
+        "says which. The stored one was written just before series.toml (compare the " *
+        "modification times); move the other away, or move the directory away to " *
+        "generate the collection again",
+    ))
+    tables = map(candidates) do file
+        try
+            read_table(joinpath(dir, file))
+        catch err
+            err isa InterruptException && rethrow()
+            refuse("of which $file cannot be read")
+        end
+    end
+    table = first(tables)
+    for other in tables[2:end]
+        (sort(names(other)) == sort(names(table)) &&
+         all(name -> isequal(other[!, name], table[!, name]), names(table))) ||
+            refuse("which differ")
+    end
+    return table
+end
+
+"""
 $(TYPEDSIGNATURES)
 
 Read the series written by [`write_series_files`](@ref) back into a
@@ -283,8 +313,9 @@ reads back with `Int64` times and values of `value_type`, which
 [`load_series`](@ref) takes from the stored value type. A directory with two
 series files (`series.csv` and `series.arrow`, which a session of a version
 before 0.10.3 that stopped before the series was stored could leave beside the
-stored one) is read when the two hold the same values and times, and refused
-with an `ArgumentError` when they differ.
+stored one) is read when the two hold the same table, column for column, and
+refused with an `ArgumentError` naming them when they differ or one of them
+cannot be read.
 """
 function read_series_files(dir::AbstractString, digits::Integer, time_unit::Symbol;
         epoch::Union{Nothing, DateTime} = nothing, record = nothing,
@@ -292,20 +323,10 @@ function read_series_files(dir::AbstractString, digits::Integer, time_unit::Symb
         span::Union{Nothing, Tuple{Integer, Integer}} = nothing)
     candidates = filter(f -> occursin(r"^series\.(csv|arrow)$", f), readdir(dir))
     isempty(candidates) && throw(ArgumentError("no series file in $dir"))
-    table = read_table(joinpath(dir, first(candidates)))
     # two series files: before 0.10.3 a session that stopped before the series was stored
     # left the file of its format beside the stored one
-    for other in candidates[2:end]
-        twin = read_table(joinpath(dir, other))
-        (twin.values == table.values && twin.times == table.times) ||
-            throw(ArgumentError(
-                "$dir holds the series files $(join(candidates, " and ")), which differ " *
-                "in their values or times: a session that stopped before the series was " *
-                "stored left one of them; move away the one whose format is not that of " *
-                "the session that stored the series ([output].format of its " *
-                "configuration under sessions/)",
-            ))
-    end
+    table = length(candidates) == 1 ? read_table(joinpath(dir, only(candidates))) :
+            common_table(dir, candidates)
     gaps = read_gap_file(joinpath(dir, "gaps.csv"))
     kwargs = record === nothing ? (;) : (; record = record)
     return QuantizedSeries(Vector{value_type}(table.values), Vector{Int64}(table.times),
@@ -729,6 +750,9 @@ earlier schema declares neither, whatever keys its `[series]` carries. A
 joined gap kind that a version before 0.10 stored in another form reads back
 in the canonical one (`"hole+session"` as `"session+hole"`). A schema-2
 collection has no stored epoch and its gaps read back with kind `"unknown"`.
+A collection directory with two series files that differ, or of which one
+cannot be read (a state a version before 0.10.3 could leave), is refused with
+an `ArgumentError` naming them.
 """
 function load_series(c::Collection)
     series = c.metadata["series"]

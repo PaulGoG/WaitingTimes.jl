@@ -178,7 +178,8 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             mv(joinpath(made, "metadata.toml"), aside)
             before = listing()
             log = read(joinpath(made, "run.log"), String)
-            @test occursin("no metadata.toml", message(wider))
+            @test occursin("no metadata.toml", message(wider)) &&
+                  !occursin("metadata.toml.tmp", message(wider))
             # refused before anything in the directory changes, its log included
             @test listing() == before && read(joinpath(made, "run.log"), String) == log
             # distributions alone make a stored series
@@ -188,6 +189,11 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             # with the file back the collection is extended
             mv(aside, joinpath(made, "metadata.toml"))
             @test wider().computed == ["2"]
+            # the copy a session was moving into place when it stopped is named
+            mv(joinpath(made, "metadata.toml"), joinpath(made, "metadata.toml.tmp"))
+            @test occursin("metadata.toml.tmp is there", message(wider))
+            mv(joinpath(made, "metadata.toml.tmp"), joinpath(made, "metadata.toml"))
+            @test isempty(wider().computed)
         end
         # the files of a session that stored nothing are no collection yet
         mktempdir() do dir
@@ -224,8 +230,25 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             two = generate(load_settings(csv))
             @test two.id == one.id && two.computed == ["1"]
             @test series_files(two.dir) == ["series#1.arrow", "series.csv", "series.toml"]
-            @test load_series(load_collection(two.dir)) ==
-                  prepare(load_settings(csv)).series
+            stored = load_series(load_collection(two.dir))
+            @test stored == prepare(load_settings(csv)).series
+            # the state a version before 0.10.3 left, both files in place: the file of the
+            # first session holds the table of the second, and a session extends the
+            # collection
+            twin = joinpath(two.dir, "series.arrow")
+            cp(joinpath(two.dir, "series#1.arrow"), twin)
+            @test load_series(load_collection(two.dir)) == stored
+            wider(values) = generate(load_settings(config(dir, "c"; declared = "hole.toml",
+                values = values)))
+            @test wider([1.0, 2.0]).computed == ["2"]
+            # with another series in the file of the first, the reader and a session
+            # refuse the collection and name both files
+            other = QuantizedSeries(reverse(stored.values), stored.times, stored.digits;
+                time_unit = stored.time_unit)
+            cp(write_series_files(mktempdir(), other, :arrow), twin; force = true)
+            named(text) = occursin("series.arrow and series.csv", text)
+            @test named(message(() -> load_series(load_collection(two.dir))))
+            @test named(message(() -> wider([1.0, 2.0, 3.0])))
         end
         mktempdir() do dir
             s = QuantizedSeries([1, 2, 3], [0, 5, 10], 0)
@@ -244,6 +267,9 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
                 joinpath(dir, "series.arrow"); force = true)
             twin(s)
             @test read_series_files(dir, 0, :sample) == s
+            # values stored in a narrower type are the same table
+            twin(QuantizedSeries(Int8[1, 2, 3], [0, 5, 10], 0))
+            @test read_series_files(dir, 0, :sample) == s
             for other in (QuantizedSeries([1, 2, 4], [0, 5, 10], 0),
                 QuantizedSeries([1, 2, 3], [0, 5, 15], 0))
                 twin(other)
@@ -251,6 +277,42 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
                 @test occursin("series.arrow and series.csv", refusal) &&
                       occursin("differ", refusal)
             end
+        end
+        # the whole table is compared, the original clock included, and a file cut short
+        # is refused by name like one that differs
+        mktempdir() do dir
+            s = QuantizedSeries([1, 2, 3], [0, 5, 10], 0)
+            elsewhere = mktempdir()
+            write_series_files(
+                dir, s, :csv; rows = [1, 2, 3], time_original = [100, 105, 110])
+            twin(clock) = cp(
+                write_series_files(elsewhere, s, :arrow; rows = [1, 2, 3],
+                    time_original = clock),
+                joinpath(dir, "series.arrow"); force = true)
+            refusal() = message(() -> read_series_files(dir, 0, :sample))
+            named(text) = occursin("series.arrow and series.csv", text)
+            twin([100, 105, 110])
+            @test read_series_files(dir, 0, :sample) == s
+            twin([101, 106, 111])
+            @test named(refusal()) && occursin("differ", refusal())
+            twin([100, 105, 110])
+            csv = joinpath(dir, "series.csv")
+            whole = read(csv, String)
+            @test whole ==
+                  "values,times,row,time_original\n1,0,1,100\n2,5,2,105\n3,10,3,110\n"
+            # the last field lost, the header cut, nothing written
+            for cut in (chopsuffix(whole, "110\n"), "val", "")
+                write(csv, cut)
+                @test named(refusal()) && occursin("differ", refusal())
+            end
+            write(csv, whole)
+            arrow = joinpath(dir, "series.arrow")
+            write(arrow, read(arrow)[1:(end ÷ 2)])
+            @test named(refusal())
+            # a file that cannot be read at all
+            rm(arrow)
+            mkdir(arrow)
+            @test named(refusal()) && occursin("series.arrow cannot be read", refusal())
         end
     end
 

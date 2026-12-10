@@ -838,9 +838,10 @@ next run computes what the index does not list, and backs up a file it finds in
 the place of a partition before writing it. A collection of another provenance
 schema than `SCHEMA` is refused before anything in its directory changes, and
 so is a directory that holds a stored series (`series.toml`, or a file under
-`distributions/`) and no `metadata.toml`, since nothing there states the schema
-of what is stored; the identity, the stored series and the memory bound are
-checked before the session writes any file but its log. The
+`distributions/`) and no `metadata.toml`, the file that states the schema, the
+record of the series and the sessions of a collection; the identity, the
+stored series and the memory bound are checked before the session writes any
+file but its log. The
 session record is written with `status = "running"` before the first threshold
 and rewritten with `status = "completed"` at the end. With
 `[algorithm].reference_checks > 0` the kernel is compared with the reference
@@ -867,12 +868,17 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
             "[output].root, or move the directory away",
         ))
     elseif series_stored(dir)
-        # without the file nothing states the schema of what is stored
+        # the file that states the schema, the series record and the sessions is gone;
+        # the copy a session writes before it moves it into place may be left
+        left = isfile(meta_path * ".tmp") ?
+               " (metadata.toml.tmp is there, the copy a session writes and then moves " *
+               "into place: if it is complete, renaming it to metadata.toml restores " *
+               "the file)" : ""
         throw(ArgumentError(
             "directory $dir holds a stored series or distributions and no " *
-            "metadata.toml: nothing there states the provenance schema of what is " *
-            "stored, the record of the series or the sessions; restore the file, or " *
-            "move the directory away to generate the collection again",
+            "metadata.toml, the file that states the provenance schema of the " *
+            "collection, the record of its series and its sessions$left; restore the " *
+            "file, or move the directory away to generate the collection again",
         ))
     end
     mkpath(joinpath(dir, "distributions"))

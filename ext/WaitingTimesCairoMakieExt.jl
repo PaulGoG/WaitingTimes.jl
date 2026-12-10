@@ -81,6 +81,13 @@ function integer_ticks(values)
     return [replace(string(round(Int, v)), r"(?<=\d)(?=(\d{3})+$)" => " ") for v in values]
 end
 
+"fixed-decimal text of the grid integer `q` with `digits` decimals, as the grid holds it"
+function grid_text(q::Integer, digits::Integer)
+    whole, frac = divrem(abs(big(q)), big(10)^digits)
+    text = digits == 0 ? string(whole) : string(whole, '.', lpad(string(frac), digits, '0'))
+    return q < 0 ? "-" * text : text
+end
+
 function WaitingTimes.plot_series(s::QuantizedSeries; quantity_label::AbstractString = "",
         unit_label::AbstractString = "", max_points::Integer = 5_000, size = (900, 600))
     N = length(s)
@@ -127,14 +134,17 @@ function WaitingTimes.plot_values(s::QuantizedSeries; quantity_label::AbstractSt
     end
     label = isempty(quantity_label) ? "Value" : uppercasefirst(quantity_label)
     xlabel = isempty(unit_label) ? label : label * " [" * unit_label * "]"
-    median_value = q[cld(N, 2)] / scale
+    # math mode: the count grouped as the tick labels are, the median in the decimals of
+    # the grid, its sign a minus
+    count_text = replace(only(integer_ticks((N,))), " " => "\\ ")
+    median_text = grid_text(q[cld(N, 2)], s.digits)
     return with_theme(WaitingTimes.figure_theme()) do
         fig = Figure(; size = size)
         ax = Axis(fig[1, 1]; xlabel = xlabel, ylabel = "Count", ytickformat = integer_ticks)
         hist!(ax, Float64.(q) ./ scale; bins = collect(edges) ./ scale,
             color = (:steelblue, 0.35), strokecolor = :steelblue4, strokewidth = 2.5)
         text!(ax, 0.97, 0.95; space = :relative, align = (:right, :top), fontsize = 21,
-            text = L"$N = %$(N)$, median %$(median_value)")
+            text = L"$N = %$(count_text)$, median $%$(median_text)$")
         fig
     end
 end
@@ -146,7 +156,10 @@ function WaitingTimes.plot_distribution(d::WaitingTimeDistribution; size = (1200
     F = survival(d)
     keep = F .> 0
     unit = String(d.time_unit)
-    xlabel = L"Waiting time $k$ [%$unit]"
+    # the unit is free text (the streaming method takes any symbol), so the label is a
+    # plain string, which is not parsed and takes the room it always took; its k is the
+    # italic k of the math alphabet (U+1D458), which the text font of the theme holds
+    xlabel = "Waiting time \U1d458 [" * unit * "]"
     xlo, xhi = enclosing_powers_of_ten(k)
     plo, phi = enclosing_powers_of_ten(p)
     Flo, Fhi = any(keep) ? enclosing_powers_of_ten(F[keep]) : (-1, 0)

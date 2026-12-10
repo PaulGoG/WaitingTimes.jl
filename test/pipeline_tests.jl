@@ -850,15 +850,30 @@ end
         ax -> ax.xticks[][2] isa Vector{CairoMakie.Makie.RichText} &&
               ax.yticks[][2] isa Vector{CairoMakie.Makie.RichText},
         axes)
-    # the variables of the labels are in math mode: LaTeX strings, the unit and the
-    # words outside the dollar signs
+    # the variables of the labels are italic: the formulas are LaTeX strings; the label
+    # of the time axis is a plain string with the italic k of the math alphabet
+    # (U+1D458) and the unit as it is given
     unit = String(d.time_unit)
-    @test all(ax -> ax.xlabel[] == "Waiting time \$k\$ [$unit]", axes)
-    @test [ax.ylabel[] for ax in axes] == ["\$P(\\tau = k)\$", "\$P(\\tau > k)\$"]
     @test all(
-        ax -> ax.xlabel[] isa CairoMakie.Makie.LaTeXString &&
-              ax.ylabel[] isa CairoMakie.Makie.LaTeXString,
-        axes)
+        ax -> ax.xlabel[] isa String &&
+              ax.xlabel[] == "Waiting time \U1d458 [$unit]", axes)
+    @test [ax.ylabel[] for ax in axes] == ["\$P(\\tau = k)\$", "\$P(\\tau > k)\$"]
+    @test all(ax -> ax.ylabel[] isa CairoMakie.Makie.LaTeXString, axes)
+    # a unit of free text, which the streaming method takes, is printed and not parsed
+    state = StreamingState{Int64, Int64}(threshold(1, 0))
+    acc = DistributionAccumulator{Int64}()
+    for (t, q) in enumerate([0, 1, 0, 2, 1, 3, 0, 1, 2, 4])
+        WaitingTimes.update!(acc, state, t, q)
+    end
+    odd = WaitingTimes.plot_distribution(
+        empirical_distribution(acc, state; time_unit = Symbol("m_{\\s")))
+    @test first(filter(c -> c isa CairoMakie.Axis, odd.content)).xlabel[] ==
+          "Waiting time \U1d458 [m_{\\s]"
+    mktempdir() do dir
+        path = joinpath(dir, "unit.png")
+        WaitingTimes.save_figure(path, odd; sidecar = Dict("kind" => "distribution"))
+        @test isfile(path)
+    end
     # the annotation: three lines of the first panel, the threshold in math mode
     # (Makie holds the text of a plot as a vector of one string)
     lines = [only(p.text[])

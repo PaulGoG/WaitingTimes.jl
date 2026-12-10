@@ -460,11 +460,20 @@ end
           occursin("4 observations", sprint(show, d))
     fig = WaitingTimes.plot_values(QuantizedSeries(round.(randn(StableRNG(3), 500); digits = 2), 2))
     @test fig isa CairoMakie.Figure
-    # the count in math mode, the median in text mode (Makie holds the text of a plot as
-    # a vector of one string)
-    ax = only(filter(c -> c isa CairoMakie.Axis, fig.content))
-    note = only(only(p.text[] for p in ax.scene.plots if p isa CairoMakie.Makie.Text))
-    @test note isa CairoMakie.Makie.LaTeXString && startswith(note, "\$N = 500\$, median ")
+    # the annotation: count and median in math mode, the count grouped by thousands, the
+    # median in the decimals of the grid (Makie holds the text of a plot as a vector of
+    # one string)
+    function annotation(figure)
+        ax = only(filter(c -> c isa CairoMakie.Axis, figure.content))
+        return only(only(p.text[] for p in ax.scene.plots if p isa CairoMakie.Makie.Text))
+    end
+    note = annotation(fig)
+    @test note isa CairoMakie.Makie.LaTeXString &&
+          occursin(r"^\$N = 500\$, median \$-?\d\.\d\d\$$", note)
+    noted(values, digits) = annotation(WaitingTimes.plot_values(QuantizedSeries(values, digits)))
+    @test noted([-0.35, -0.20, 0.10], 2) == "\$N = 3\$, median \$-0.20\$"
+    @test noted([3e-6, 4e-6, 5e-6], 6) == "\$N = 3\$, median \$0.000004\$"
+    @test noted(repeat([1.0, 2.0], 10_000), 0) == "\$N = 20\\ 000\$, median \$1\$"
     @test WaitingTimes.plot_values(s; bins = 4) isa CairoMakie.Figure
 end
 

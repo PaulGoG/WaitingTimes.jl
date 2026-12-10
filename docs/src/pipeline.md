@@ -161,9 +161,10 @@ file of the other format, which a session stopped before `series.toml` may
 have left, to `series#k.<ext>`, so that a collection holds one series file.
 A collection of another provenance schema is refused before anything in its
 directory changes, and so is a directory that holds a stored series or
-distributions and no `metadata.toml`, where nothing states the schema of what
-is stored; the identity, the stored series and the memory bound are checked
-before a session writes any file but its log, which records the refusal.
+distributions and no `metadata.toml`, the file that states the schema, the
+record of the series and the sessions; the identity, the stored series and
+the memory bound are checked before a session writes any file but its log,
+which records the refusal.
 `metadata.toml` lists the sessions that
 completed; an interrupted one is known by its record under `sessions/`, still
 at `status = "running"`, and by the index entries that name it. With reference
