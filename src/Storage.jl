@@ -684,17 +684,22 @@ $(TYPEDSIGNATURES)
 The prepared series of the collection as a `QuantizedSeries`: values of the
 stored integer type (`Int64` when a threshold of the collection exceeds the
 `Int32` headroom), times, gaps with their kinds and sources, digits, time
-unit, epoch and preparation record, as the session that created the collection
-wrote them. The series equals (`==`) the one that session computed from, and
-its record equals the record of that series. A later session extends the
-collection only with a series that agrees with the stored one in values,
-times, gap intervals, gap kinds and declarations: where the integer types of
-the two differ they are still equal, and where their gap sources differ, as
-for a renamed copy of the input, they are not. A collection of schema 6 or
-later restores the declared sampling step and observation span of its
-`[series]` metadata; one of an earlier schema declares neither, whatever keys
-its `[series]` carries. A schema-2 collection has no stored epoch and its gaps
-read back with kind `"unknown"`.
+unit, epoch and preparation record, as written by the session that stored the
+series, the first of the collection to complete its series files. The series
+equals (`==`) the one that session computed from, and its record equals the
+record of that series. A later session extends the collection only with a
+series that agrees with the stored one in values, times, gap intervals, gap
+kinds and declarations. Where the integer types of the two differ they are
+still equal; where their gap sources differ they are not. Gap sources are file
+names, which the identifiers leave out: a copy of the gap file under another
+name extends the collection, and so does a copy of the input when
+`[input].dataset` names a descriptor. A collection of schema 6 or later
+restores the declared sampling step and observation span of its `[series]`
+metadata; one of an earlier schema declares neither, whatever keys its
+`[series]` carries. A joined gap kind that a version before 0.10 stored in
+another form reads back in the canonical one (`"hole+session"` as
+`"session+hole"`). A schema-2 collection has no stored epoch and its gaps read
+back with kind `"unknown"`.
 """
 function load_series(c::Collection)
     series = c.metadata["series"]

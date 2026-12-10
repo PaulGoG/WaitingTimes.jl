@@ -364,7 +364,12 @@ end
     @test same(step(Dict("ks" => NaN)), step(Dict("ks" => NaN)))
     @test same(step(Dict("nested" => Dict(:a => (1, :b)))),
         step(Dict("nested" => Dict("a" => Any[1, "b"]))))
+    @test same(step(Dict("m" => Dict(1 => 2))), step(Dict("m" => Dict("1" => 2))))
+    @test same(step(Dict("narrow" => true)), step(Dict("narrow" => 1)))
     @test step(Dict("x" => 0.0)) != step(Dict("x" => -0.0))
+    # a BigFloat is stored rounded to Float64: read back, the step is another
+    @test step(Dict("x" => big"0.1")) != step(Dict("x" => 0.1))
+    @test same(step(Dict("x" => big"0.5")), step(Dict("x" => 0.5)))
     @test step(Dict("a" => 1)) != step(Dict("a" => 2))
     @test step(Dict("a" => 1)) != step(Dict("b" => 1))
     @test step(Dict("a" => 1)) != step(Dict("a" => 1, "b" => 2))

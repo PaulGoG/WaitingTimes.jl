@@ -498,16 +498,21 @@ function series_summary(p::PreparedSeries)
     return out
 end
 
-function initial_metadata(id, p::PreparedSeries, settings::Settings)
+"`[series]` table of `metadata.toml`: the summary of the prepared series with its slug and identity"
+function series_metadata(p::PreparedSeries)
     series = series_summary(p)
     series["slug"] = p.series_slug
     series["identity"] = p.series_identity
+    return series
+end
+
+function initial_metadata(id, p::PreparedSeries, settings::Settings)
     meta = Dict{String, Any}(
         "schema" => SCHEMA,
         "artefact" => Dict{String, Any}("id" => id, "kind" => "collection",
             "created" => now(UTC), "parents" => [p.series_id]),
         "identity" => collection_identity(p, settings),
-        "series" => series,
+        "series" => series_metadata(p),
         "dataset" => Dict{String, Any}("id" => p.dataset_id, "slug" => p.dataset_slug,
             "identity" => p.dataset_identity,
             "descriptor" =>
@@ -752,8 +757,10 @@ identifier, and its
 distributions must not join those already written. Gap sources are not
 compared: they are file names (the base name of the input for detected gaps, of
 the gap file for declared ones unless it sets `source`), which the identifiers
-leave out, so that a renamed copy with the same bytes extends the collection,
-whose stored sources stay. Throws `ArgumentError`.
+leave out, so that a copy of the gap file under another name extends the
+collection, and so does a copy of the input when `[input].dataset` names a
+descriptor (the dataset slug otherwise follows the name of the input). The
+stored sources stay. Throws `ArgumentError`.
 """
 function check_stored_series(dir::AbstractString, s::QuantizedSeries, meta::AbstractDict)
     # the stored gaps lie inside the stored span, on the stored step
@@ -901,7 +908,11 @@ function generate(settings::Settings; kernel::AbstractSearch = make_kernel(setti
         write_toml(joinpath(dir, "sessions", session * ".config.toml"), settings.raw)
         p.source === nothing || isfile(joinpath(dir, SOURCE_FILE)) ||
             cp(p.source.path, joinpath(dir, SOURCE_FILE))
-        isfile(meta_path) || write_toml(meta_path, meta)   # loadable from the first session on
+        # the session that stores the series writes the [series] table: an earlier one
+        # that stopped before its series files were complete left the table of its own
+        stored || (meta["series"] = series_metadata(p))
+        # loadable from the first session on
+        (stored && isfile(meta_path)) || write_toml(meta_path, meta)
         if !stored
             @timeit timer "series files" begin
                 write_series_files(dir, s, settings.output_format; rows = p.rows,

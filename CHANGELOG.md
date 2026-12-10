@@ -5,8 +5,9 @@ Keep a Changelog and the project adheres to Semantic Versioning.
 
 ## [0.10.2] - 2026-12-09
 
-Series and preparation records compare by content. No stored collection and
-no computed result changes.
+Series and preparation records compare by content. No computed result
+changes, and no stored collection apart from the `[series]` metadata of one
+whose first session was interrupted before it stored the series.
 
 ### Added
 
@@ -19,8 +20,8 @@ no computed result changes.
 - `==` and `hash` of `PreparationStep` and `PreparationRecord`, on the stored
   form of a step: the form `metadata.toml` holds, in which a symbol is its
   name, a tuple a vector and `nothing` the empty string, with numbers compared
-  by `isequal`. A record read back from a collection equals the one that was
-  written.
+  by `isequal`. A record the pipeline wrote equals itself as read back from
+  the collection.
 
 ### Fixed
 
@@ -29,14 +30,28 @@ no computed result changes.
   compares their vectors and dictionaries by identity. `load_series` described
   its result as equal to the series the collection was computed from, which no
   comparison returned. `load_series(c) == s` now holds for the series `s` of
-  the session that created the collection, and for the series of a later
-  session unless its gap sources differ from the stored ones.
-- The docstring of `load_series` says which session wrote what it restores:
-  the series and the preparation record are those of the session that created
-  the collection. A session that extends a collection past the `Int32`
-  headroom prepares its series with `Int64` values and says so in the
-  `quantize` step of its own record; the stored record stays that of the first
+  the session that stored the series, and for the series of a later session
+  unless its gap sources differ from the stored ones.
+- A session that found a collection without its series files, left by a first
+  session that stopped before it had written them, stored its own series and
+  kept the `[series]` table that the interrupted session had written to
+  `metadata.toml`. The session that stores the series now writes that table,
+  so that `load_series` returns the series and the preparation record of one
   session.
+- A preparation step whose parameters or summary held a dictionary with keys
+  other than strings and symbols could not be written to `metadata.toml`
+  (`MethodError`). Such keys are written as their text.
+- The docstring of `load_series` says which session wrote what it restores and
+  when the series of a later session differs from it: gap sources are file
+  names outside the identifiers, so a copy of the gap file under another name,
+  or of the input under a dataset descriptor, extends the collection with
+  other sources than the stored ones. A session that extends a collection past
+  the `Int32` headroom prepares its series with `Int64` values and says so in
+  the `quantize` step of its own record; the stored record stays as it was
+  written. The docstring also names the canonical form in which a joined gap
+  kind of a collection written before 0.10 is read. The docstring of
+  `check_stored_series` said that any renamed copy of the input extends the
+  collection, which holds under a dataset descriptor only.
 
 ## [0.10.1] - 2026-12-08
 

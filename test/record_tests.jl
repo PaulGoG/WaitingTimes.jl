@@ -122,6 +122,47 @@ using WaitingTimes.Storage: load_series, read_series_files, write_series_files
             second_index = generate(load_settings(config(dir, "j"; declared = "first.toml",
                 axis = "index", root = "index", values = [1.0, 2.0])))
             @test second_index.id == first_index.id && second_index.computed == ["2"]
+            on_index = prepare(load_settings(config(dir, "i"; declared = "first.toml",
+                axis = "index", root = "index"))).series
+            restored_index = load_series(load_collection(first_index.dir))
+            @test on_index.time_unit === :sample && restored_index == on_index &&
+                  restored_index.record == on_index.record
+        end
+        # a first session that stopped before its series files were complete: the
+        # session that stores the series writes the [series] table as well
+        mktempdir() do dir
+            inputs(dir)
+            text = "span = [0, 20]\nkind = \"hole\"\nintervals = [[15, 20]]\n"
+            write(joinpath(dir, "first.toml"), text)
+            write(joinpath(dir, "copy.toml"), text)
+            one = generate(load_settings(config(dir, "a"; declared = "first.toml")))
+            for file in ("series.toml", "series.csv", "gaps.csv", "segments.csv",
+                "index.toml", "summary.csv")
+                rm(joinpath(one.dir, file); force = true)
+            end
+            foreach(f -> rm(joinpath(one.dir, "distributions", f)),
+                readdir(joinpath(one.dir, "distributions")))
+            # the table the interrupted session left describes its own series
+            rewrite(joinpath(one.dir, "metadata.toml")) do t
+                t["series"]["record"]["source"] = "elsewhere.csv"
+            end
+            second = prepare(load_settings(config(dir, "b"; declared = "copy.toml"))).series
+            two = generate(load_settings(config(dir, "b"; declared = "copy.toml")))
+            @test two.id == one.id && two.computed == ["1"]
+            c = load_collection(two.dir)
+            restored = load_series(c)
+            @test restored == second && restored.gap_sources == ["copy.toml"]
+            @test restored.record == second.record &&
+                  c.metadata["series"]["record"]["source"] == second.record.source
+            # a later session leaves the table of the stored series as it is
+            rewrite(joinpath(one.dir, "metadata.toml")) do t
+                t["series"]["record"]["source"] = "kept.csv"
+            end
+            three = generate(load_settings(config(dir, "c"; declared = "first.toml",
+                values = [1.0, 2.0])))
+            @test three.id == one.id && three.computed == ["2"]
+            @test load_collection(three.dir).metadata["series"]["record"]["source"] ==
+                  "kept.csv"
         end
     end
 

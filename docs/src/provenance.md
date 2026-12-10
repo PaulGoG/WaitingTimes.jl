@@ -42,7 +42,8 @@ descriptor, the `[source]` section when `[input].source_descriptor` is set,
 `[producer]`, `[environment]` and the `[[sessions]]` list of the sessions
 that completed.
 
-- `[series]`: the full preparation record (the input file, with its size and
+- `[series]`, written by the session that stores the series: the full
+  preparation record (the input file, with its size and
   SHA-256, and every step), digits
   and value type, the time
   axis (`elapsed` or `index`) with the time unit of the series and the time

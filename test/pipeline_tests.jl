@@ -894,18 +894,27 @@ end
         # a collection extended past the Int32 headroom loads a series that admits
         # every one of its thresholds
         output = "[algorithm]\nreference_checks = 0\n[output]\nroot = \"out\"\n"
+        # the series of each session, from the configuration the session ran with: the
+        # record names the input by its path from the output root
+        first_series = prepare(load_settings(config("[0.5]\n" * output))).series
         first_session = generate(load_settings(config("[0.5]\n" * output)))
         loaded = WaitingTimes.Storage.load_series(load_collection(first_session.dir))
         @test eltype(loaded.values) == Int32
-        @test loaded == small && loaded.record == small.record
+        @test loaded == first_series && loaded.record == first_series.record
         extended = generate(load_settings(config("[0.5, 15.0]\n" * output)))
         @test extended.id == first_session.id && extended.computed == ["15.00000000"]
         loaded = WaitingTimes.Storage.load_series(load_collection(extended.dir))
         @test eltype(loaded.values) == Int64
         # equal by value to the series of both sessions; the stored record is that of
         # the first, whose quantize step states the narrow value type
-        @test loaded == small && loaded == large && small == large
-        @test loaded.record == small.record && loaded.record != large.record
+        second_series = prepare(load_settings(config("[0.5, 15.0]\n" * output))).series
+        @test eltype(first_series.values) == Int32 && eltype(second_series.values) == Int64
+        @test loaded == first_series && loaded == second_series &&
+              first_series == second_series
+        @test loaded.record == first_series.record && loaded.record != second_series.record
+        quantize_step(s) = only(st for st in s.record.steps if st.op === :quantize)
+        @test quantize_step(loaded).parameters["narrow"] == true &&
+              quantize_step(second_series).parameters["narrow"] == false
         @test waiting_times(loaded, "15.00000000", NaiveSearch()) == [1, 0, 1, 0, 0]
     end
 end

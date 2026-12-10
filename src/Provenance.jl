@@ -62,9 +62,10 @@ $(TYPEDSIGNATURES)
 
 Convert a value into something `TOML.print` accepts: symbols and `nothing`
 become strings (`""` for `nothing`), tuples become vectors, dictionaries and
-vectors are converted recursively.
+vectors are converted recursively, and the keys of a dictionary become their
+text (`string`).
 """
-toml_ready(x::AbstractDict) = Dict{String, Any}(String(k) => toml_ready(v) for (k, v) in x)
+toml_ready(x::AbstractDict) = Dict{String, Any}(string(k) => toml_ready(v) for (k, v) in x)
 toml_ready(x::Union{AbstractVector, Tuple}) = Any[toml_ready(v) for v in x]
 toml_ready(x::Symbol) = String(x)
 toml_ready(::Nothing) = ""
@@ -648,11 +649,13 @@ end
 $(TYPEDSIGNATURES)
 
 Two preparation steps are equal when their stored forms agree, the form a
-collection keeps in `metadata.toml`: a symbol is its name, a tuple a vector and
-`nothing` the empty string, so that a step equals itself as read back from a
-collection. Numbers are compared with `isequal`: `NaN` equals `NaN`, `0.0`
-differs from `-0.0`, and an integer equals the float of the same value. `hash`
-follows the stored form.
+collection keeps in `metadata.toml`: a symbol is its name, a tuple a vector,
+`nothing` the empty string, and the key of a nested dictionary its text.
+Numbers are compared with `isequal`: `NaN` equals `NaN`, `0.0` differs from
+`-0.0`, and `1`, `1.0` and `true` are equal. A step read back from a
+collection equals the one that was written when its numbers are integers,
+Booleans or floats that `Float64` holds exactly; a `BigFloat` is stored
+rounded to `Float64`. `hash` follows the stored form.
 """
 function Base.:(==)(a::PreparationStep, b::PreparationStep)
     return isequal(stored_form(a), stored_form(b))
