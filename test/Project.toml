@@ -22,7 +22,7 @@ WaitingTimes = {path = ".."}
 
 [compat]
 Aqua = "0.8"
-Arrow = "2"
+Arrow = "2, 3.0"
 CSV = "0.10, 1.1"
 CairoMakie = "0.15"
 DataFrames = "1"
